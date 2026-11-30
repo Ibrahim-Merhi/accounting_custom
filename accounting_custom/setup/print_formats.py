@@ -6,6 +6,7 @@ import frappe
 RECEIPT_NAME = "سند قبض"
 PAYMENT_NAME = "سند صرف"
 ACCOUNTING_RECEIPT_NAME = "سند قبض محاسبي"
+MULTI_DONATION_RECEIPT_NAME = "سند قبض - تبرعات متعددة"
 MUNTADA_CONDITIONAL_START = "{# MUNTADA-COMPANY-CONDITIONAL-START #}"
 MUNTADA_CONDITIONAL_END = "{# MUNTADA-COMPANY-CONDITIONAL-END #}"
 DONOR_DISPLAY_START = "{# DONATION-DONOR-DISPLAY-START #}"
@@ -49,7 +50,7 @@ def ensure_arabic_voucher_print_formats():
 		return
 
 	payment_standard_html = _dynamic_currency_boxes(
-		_payment_html(standard_receipt_html), "currency_totals", "total_debit"
+		_payment_html(standard_receipt_html), "currency_totals", "total_debit", all_currencies=True
 	)
 	payment_html = _company_conditional_html(
 		payment_standard_html,
@@ -65,7 +66,7 @@ def ensure_arabic_voucher_print_formats():
 		"disabled": 0,
 		"print_format_type": "Jinja",
 		"raw_printing": 0,
-		"html": payment_html,
+		"html": _batch_voucher_html(payment_html, "payment_receipts"),
 		"margin_top": receipt.margin_top,
 		"margin_bottom": receipt.margin_bottom,
 		"margin_left": receipt.margin_left,
@@ -105,6 +106,19 @@ def ensure_arabic_voucher_print_formats():
 				"doctype": "Print Format", "name": ACCOUNTING_RECEIPT_NAME, **receipt_values,
 			}).insert(ignore_permissions=True)
 
+	if frappe.db.exists("DocType", "Multi Donation"):
+		multi_values = {
+			**values,
+			"doc_type": "Multi Donation",
+			"html": _batch_voucher_html(receipt_html, "multi_donation_receipts"),
+		}
+		if frappe.db.exists("Print Format", MULTI_DONATION_RECEIPT_NAME):
+			frappe.db.set_value("Print Format", MULTI_DONATION_RECEIPT_NAME, multi_values, update_modified=False)
+		else:
+			frappe.get_doc({
+				"doctype": "Print Format", "name": MULTI_DONATION_RECEIPT_NAME, **multi_values,
+			}).insert(ignore_permissions=True)
+
 	_set_default_voucher_print_formats()
 
 	# Earlier app versions created separate company-specific formats. The
@@ -114,12 +128,41 @@ def ensure_arabic_voucher_print_formats():
 			frappe.delete_doc("Print Format", obsolete_name, ignore_permissions=True)
 
 
+def _batch_voucher_html(html, receipt_method):
+	# Each receipt has its own amount in words, independent of the parent total.
+	html = re.sub(
+		r'{% set arabic_amount = frappe\.db\.get_value\(.*?\) or "" %}',
+		'{% set arabic_amount = doc.custom_amount_in_words_arabic or "" %}',
+		html, flags=re.DOTALL,
+	)
+	return f"""
+<style>
+@page {{ size: A4 portrait; }}
+.batch-voucher-page {{ page-break-inside: avoid; break-inside: avoid; }}
+.batch-voucher-page + .batch-voucher-page {{ page-break-before: always; break-before: page; }}
+.batch-voucher {{ min-height: 128mm; page-break-inside: avoid; break-inside: avoid; }}
+.batch-voucher + .batch-voucher {{ border-top: 1px dashed #aaa; padding-top: 3mm; }}
+.batch-voucher .receipt {{ margin: 0 !important; }}
+</style>
+{{% for sheet in {receipt_method}(doc) | batch(2) %}}
+<div class="batch-voucher-page">
+{{% for doc in sheet %}}
+<div class="batch-voucher">
+{html}
+</div>
+{{% endfor %}}
+</div>
+{{% endfor %}}
+"""
+
+
 def _set_default_voucher_print_formats():
 	"""Prevent one voucher DocType from reopening another voucher's template."""
 	formats = {
 		"Donation Entry": RECEIPT_NAME,
 		"Accounting Payment Entry": PAYMENT_NAME,
 		"Accounting Receipt Entry": ACCOUNTING_RECEIPT_NAME,
+		"Multi Donation": MULTI_DONATION_RECEIPT_NAME,
 	}
 	for doctype, print_format in formats.items():
 		if frappe.db.exists("DocType", doctype) and frappe.db.exists("Print Format", print_format):
@@ -235,7 +278,7 @@ def _add_other_currency_amounts(html, rows_field, amount_field):
 	return html.replace(marker, block + marker, 1)
 
 
-def _dynamic_currency_boxes(html, rows_field, amount_field):
+def _dynamic_currency_boxes(html, rows_field, amount_field, all_currencies=False):
 	"""Replace the legacy fixed USD/LBP boxes with the document's two currencies."""
 	marker_pattern = r"(<!--\s*=+\s*\n\s*CURRENCY BOXES\s*\n\s*=+\s*-->)\s*<table.*?</table>"
 	boxes = f'''<!-- =====================================
@@ -259,6 +302,8 @@ def _dynamic_currency_boxes(html, rows_field, amount_field):
   {{% endif %}}
   </tr>
 </table>'''
+	if all_currencies:
+		boxes = boxes.replace("{% if loop.index <= 2 %}", "{% if true %}")
 	return re.sub(marker_pattern, boxes, html, count=1, flags=re.DOTALL)
 
 

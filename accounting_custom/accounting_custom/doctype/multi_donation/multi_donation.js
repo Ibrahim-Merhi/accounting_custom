@@ -6,6 +6,9 @@ frappe.ui.form.on("Multi Donation", {
 	refresh(frm) {
 		set_queries(frm);
 		add_approval_actions(frm);
+		if (!frm.is_new()) {
+			frm.add_custom_button(__("Print Selected Donations"), () => print_selected_donations(frm));
+		}
 		if (frm.doc.journal_entry) {
 			frm.add_custom_button(__("View Journal Entry"), () => {
 				frappe.set_route("Form", "Journal Entry", frm.doc.journal_entry);
@@ -60,6 +63,26 @@ frappe.ui.form.on("Multi Donation Detail", {
 		set_rate(frm, locals[cdt][cdn]);
 	},
 });
+
+function print_selected_donations(frm) {
+	if (frm.is_dirty()) {
+		frappe.msgprint(__("Save the document before printing donation rows."));
+		return;
+	}
+	const rows = frm.fields_dict.donations.grid.get_selected_children();
+	if (!rows.length) {
+		frappe.msgprint(__("Select the donation rows you want to print."));
+		return;
+	}
+	const params = new URLSearchParams({
+		doctype: frm.doctype,
+		name: frm.doc.name,
+		format: "سند قبض - تبرعات متعددة",
+		no_letterhead: "1",
+		donation_rows: rows.map((row) => row.name).join(","),
+	});
+	window.open(`/printview?${params}`, "_blank", "noopener");
+}
 
 function set_queries(frm) {
 	frm.set_query("custom_branch", () => ({

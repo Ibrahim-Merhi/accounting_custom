@@ -79,6 +79,12 @@ doctype_list_js = {
 
 # Jinja
 # ----------
+jinja = {
+	"methods": [
+		"accounting_custom.utils.voucher_print.payment_receipts",
+		"accounting_custom.utils.voucher_print.multi_donation_receipts",
+	],
+}
 
 # add methods and filters to jinja environment
 # jinja = {
