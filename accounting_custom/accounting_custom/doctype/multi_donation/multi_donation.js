@@ -69,19 +69,43 @@ function print_selected_donations(frm) {
 		frappe.msgprint(__("Save the document before printing donation rows."));
 		return;
 	}
-	const rows = frm.fields_dict.donations.grid.get_selected_children();
+	const rows = frm.doc.donations || [];
 	if (!rows.length) {
-		frappe.msgprint(__("Select the donation rows you want to print."));
+		frappe.msgprint(__("There are no donation rows to print."));
 		return;
 	}
-	const params = new URLSearchParams({
-		doctype: frm.doctype,
-		name: frm.doc.name,
-		format: "سند قبض - تبرعات متعددة",
-		no_letterhead: "1",
-		donation_rows: rows.map((row) => row.name).join(","),
+	const dialog = new frappe.ui.Dialog({
+		title: __("Select Donations to Print"),
+		fields: [{ fieldname: "rows", fieldtype: "HTML" }],
+		primary_action_label: __("Print Selected"),
+		primary_action() {
+			const selected = list.find('input[type="checkbox"]:checked').map(function () {
+				return this.value;
+			}).get();
+			if (!selected.length) {
+				frappe.msgprint(__("Select at least one donation to print."));
+				return;
+			}
+			const params = new URLSearchParams({
+				doctype: frm.doctype,
+				name: frm.doc.name,
+				format: "سند قبض - تبرعات متعددة",
+				no_letterhead: "1",
+				donation_rows: selected.join(","),
+			});
+			window.open(`/printview?${params}`, "_blank", "noopener");
+		},
 	});
-	window.open(`/printview?${params}`, "_blank", "noopener");
+	const list = $("<div>").css({ maxHeight: "55vh", overflowY: "auto" })
+		.appendTo(dialog.fields_dict.rows.$wrapper);
+	for (const row of rows) {
+		const label = $("<label>", { class: "d-flex align-items-center border-bottom py-2 mb-0" })
+			.appendTo(list);
+		$("<input>", { type: "checkbox", value: row.name, class: "mr-2" }).appendTo(label);
+		const amount = format_currency(row.donation_amount, row.currency);
+		$("<span>").text(`${row.idx}. ${row.donor_name || row.donor} · ${amount}`).appendTo(label);
+	}
+	dialog.show();
 }
 
 function set_queries(frm) {
