@@ -223,36 +223,45 @@ function ensure_analytical_grid_styles() {
 
 function generate_analytical_report(report) {
 	if (report.analytical_generation) return report.analytical_generation;
+	const progress_id = crypto.randomUUID();
+	const get_filter_values = report.get_filter_values;
 	let refresh;
 	try {
 		report.analytical_generate_clicked = true;
+		report.get_filter_values = function (...args) {
+			return { ...get_filter_values.apply(this, args), analytical_progress_id: progress_id };
+		};
 		refresh = report.refresh(true);
 	} catch (error) {
 		if (error !== "Filter missing") throw error;
 		return;
 	} finally {
 		report.analytical_generate_clicked = false;
+		report.get_filter_values = get_filter_values;
 	}
 	const request = report.last_ajax;
-	const started = Date.now();
 	report.analytical_status?.remove();
 	const status = $("<div>", { class: "d-flex align-items-center text-muted px-3 py-2", role: "status" })
 		.insertAfter(report.page.page_form);
 	report.analytical_status = status;
-	const progress = $("<progress>", { class: "mr-2", "aria-label": __("Generating Report") }).appendTo(status);
-	const elapsed = $("<span>").appendTo(status);
-	const seconds_elapsed = () => Math.floor((Date.now() - started) / 1000);
-	const update_status = () => elapsed.text(__("Generating report… {0}s elapsed", [
-		seconds_elapsed(),
-	]));
-	update_status();
-	const timer = setInterval(update_status, 1000);
+	const progress = $("<progress>", { class: "mr-2", max: 100, value: 0, "aria-label": __("Generating Report") }).appendTo(status);
+	const label = $("<span>").text(__("Generating report… {0}%", [0])).appendTo(status);
+	const event = `analytical_trial_balance_progress_${progress_id}`;
+	const update_status = ({ percent }) => {
+		if (percent <= progress.prop("value") || percent >= 100) return;
+		progress.prop("value", percent);
+		label.text(__("Generating report… {0}%", [percent]));
+	};
+	frappe.realtime.on(event, update_status);
 	const finish = (succeeded) => {
-		clearInterval(timer);
-		progress.remove();
-		elapsed.text(succeeded
-			? __("Report generated in {0}s", [seconds_elapsed()])
-			: __("Report generation did not complete."));
+		frappe.realtime.off(event, update_status);
+		if (succeeded) {
+			progress.prop("value", 100);
+			label.text(__("Report generated · 100%"));
+		} else {
+			progress.remove();
+			label.text(__("Report generation did not complete."));
+		}
 		report.analytical_generation = null;
 	};
 	// The native refresh promise only resolves on a successful response.

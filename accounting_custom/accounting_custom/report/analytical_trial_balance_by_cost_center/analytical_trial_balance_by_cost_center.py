@@ -1,4 +1,5 @@
 from collections import defaultdict
+from uuid import UUID
 
 import frappe
 from frappe import _
@@ -17,6 +18,20 @@ MEASURES = (
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
+	progress_id = filters.pop("analytical_progress_id", None)
+	if progress_id:
+		try:
+			progress_id = str(UUID(progress_id))
+		except (ValueError, TypeError, AttributeError):
+			progress_id = None
+
+	def publish_progress(percent):
+		if progress_id:
+			frappe.publish_realtime(
+				f"analytical_trial_balance_progress_{progress_id}", {"percent": percent},
+				user=frappe.session.user,
+			)
+
 	companies = filters.company
 	if isinstance(companies, str):
 		companies = frappe.parse_json(companies) if companies.startswith("[") else [companies]
@@ -27,9 +42,12 @@ def execute(filters=None):
 	if set(allowed) != set(companies):
 		frappe.throw(_("You do not have access to all selected companies."), frappe.PermissionError)
 	validate_filters(filters)
+	publish_progress(10)
 	filters.companies = tuple(companies)
 	centers = get_cost_centers(filters)
+	publish_progress(25)
 	balances = get_balances(filters, centers)
+	publish_progress(65)
 	active_centers = {row.cost_center for row in balances}
 	centers = [center for center in centers if not center.is_group or center.name in active_centers]
 	if not filters.cost_center and any(not row.cost_center for row in balances):
@@ -41,7 +59,9 @@ def execute(filters=None):
 				"fieldname": f"cc_{index}_{field}", "label": f"{frappe.utils.escape_html(center.label)} · {_(label)}",
 				"fieldtype": "Currency", "options": "currency", "width": 145,
 			})
-	return columns, build_rows(filters, centers, balances), None, None, None, True
+	rows = build_rows(filters, centers, balances)
+	publish_progress(90)
+	return columns, rows, None, None, None, True
 
 
 def get_cost_centers(filters):
