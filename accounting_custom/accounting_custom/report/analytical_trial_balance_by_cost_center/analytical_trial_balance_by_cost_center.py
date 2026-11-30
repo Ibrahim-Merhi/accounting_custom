@@ -1,0 +1,157 @@
+from collections import defaultdict
+
+import frappe
+from frappe import _
+from frappe.utils import cint, getdate
+
+from erpnext.accounts.report.trial_balance.trial_balance import validate_filters
+from erpnext.accounts.report.utils import get_rate_as_at
+
+
+MEASURES = (
+	("opening_dr", "Opening (Dr)"), ("opening_cr", "Opening (Cr)"),
+	("debit", "Debit"), ("credit", "Credit"),
+	("closing_dr", "Closing (Dr)"), ("closing_cr", "Closing (Cr)"),
+)
+
+
+def execute(filters=None):
+	filters = frappe._dict(filters or {})
+	companies = filters.company
+	if isinstance(companies, str):
+		companies = frappe.parse_json(companies) if companies.startswith("[") else [companies]
+	if not companies:
+		frappe.throw(_("Select at least one company."))
+	companies = list(dict.fromkeys(companies))
+	allowed = frappe.get_list("Company", filters={"name": ["in", companies]}, pluck="name", limit_page_length=0)
+	if set(allowed) != set(companies):
+		frappe.throw(_("You do not have access to all selected companies."), frappe.PermissionError)
+	validate_filters(filters)
+	filters.companies = tuple(companies)
+	centers = get_cost_centers(filters)
+	balances = get_balances(filters, centers)
+	active_centers = {row.cost_center for row in balances}
+	centers = [center for center in centers if not center.is_group or center.name in active_centers]
+	if not filters.cost_center and any(not row.cost_center for row in balances):
+		centers.append(frappe._dict(name="", label=_("No Cost Center")))
+	columns = [{"fieldname": "account", "label": _("Account"), "fieldtype": "Link", "options": "Account", "width": 340}]
+	for index, center in enumerate(centers):
+		for field, label in MEASURES:
+			columns.append({
+				"fieldname": f"cc_{index}_{field}", "label": f"{frappe.utils.escape_html(center.label)} · {_(label)}",
+				"fieldtype": "Currency", "options": "currency", "width": 145,
+			})
+	return columns, build_rows(filters, centers, balances), None, None, None, True
+
+
+def get_cost_centers(filters):
+	conditions = {"company": ["in", filters.companies]}
+	if filters.cost_center:
+		center = frappe.get_doc("Cost Center", filters.cost_center)
+		center.check_permission("read")
+		if center.company not in filters.companies:
+			frappe.throw(_("The Cost Center must belong to a selected company."))
+		conditions.update(company=center.company, lft=[">=", center.lft], rgt=["<=", center.rgt])
+	centers = frappe.get_list(
+		"Cost Center", filters=conditions, fields=["name", "is_group"],
+		order_by="company asc, lft asc", limit_page_length=0,
+	)
+	# Group centers can carry historical postings. Include those only if they have activity.
+	for center in centers:
+		center.label = center.name
+	return centers
+
+
+def get_balances(filters, centers):
+	values = dict(filters)
+	values.update(
+		center_names=tuple(center.name for center in centers) or ("",),
+		opening_closing=cint(filters.get("with_period_closing_entry_for_opening", 1)),
+		current_closing=cint(filters.get("with_period_closing_entry_for_current_period", 1)),
+		unclosed_pl=cint(filters.get("show_unclosed_fy_pl_balances")),
+		finance_book=filters.finance_book or "",
+		default_entries=cint(filters.get("include_default_book_entries", 1)),
+		project=filters.project or "",
+		include_unassigned=int(not filters.cost_center),
+	)
+	return frappe.db.sql("""
+		select gle.account, coalesce(gle.cost_center, '') cost_center,
+			sum(case when is_opening_balance then debit else 0 end) opening_dr,
+			sum(case when is_opening_balance then credit else 0 end) opening_cr,
+			sum(case when is_period_movement then debit else 0 end) debit,
+			sum(case when is_period_movement then credit else 0 end) credit
+		from (
+			select gle.account, gle.cost_center, gle.debit, gle.credit,
+				((gle.posting_date < %(from_date)s or gle.is_opening = 'Yes')
+				 and (%(opening_closing)s or gle.voucher_type != 'Period Closing Voucher')
+				 and (%(unclosed_pl)s or acc.report_type != 'Profit and Loss'
+				      or gle.posting_date >= %(year_start_date)s)) is_opening_balance,
+				(gle.posting_date >= %(from_date)s and coalesce(gle.is_opening, 'No') != 'Yes'
+				 and (%(current_closing)s or gle.voucher_type != 'Period Closing Voucher')) is_period_movement
+			from `tabGL Entry` gle
+			join `tabAccount` acc on acc.name = gle.account and acc.company = gle.company
+			where gle.company in %(companies)s and gle.is_cancelled = 0
+				and gle.posting_date <= %(to_date)s
+				and (gle.cost_center in %(center_names)s
+				     or (%(include_unassigned)s and coalesce(gle.cost_center, '') = ''))
+				and (%(project)s = '' or gle.project = %(project)s)
+				and (%(finance_book)s = '' or gle.finance_book = %(finance_book)s
+				     or (%(default_entries)s and coalesce(gle.finance_book, '') = ''))
+		) gle
+		group by gle.account, coalesce(gle.cost_center, '')
+	""", values, as_dict=True)
+
+
+def build_rows(filters, centers, balances):
+	names = {center.name: index for index, center in enumerate(centers)}
+	accounts = frappe.get_list(
+		"Account", filters={"company": ["in", filters.companies]},
+		fields=["name", "company", "parent_account"], order_by="company asc, lft asc",
+		limit_page_length=0,
+	)
+	account_by_name = {account.name: account for account in accounts}
+	by_account = defaultdict(dict)
+	for row in balances:
+		if row.account in account_by_name and row.cost_center in names:
+			amounts = [row.opening_dr, row.opening_cr, row.debit, row.credit]
+			if any(amounts):
+				by_account[row.account][names[row.cost_center]] = amounts
+	for account in reversed(accounts):
+		if account.parent_account not in account_by_name:
+			continue
+		for index, amounts in by_account[account.name].items():
+			parent = by_account[account.parent_account].setdefault(index, [0, 0, 0, 0])
+			for position, amount in enumerate(amounts):
+				parent[position] += amount
+
+	currencies = {}
+	for company in filters.companies:
+		base = frappe.get_cached_value("Company", company, "default_currency")
+		currency = filters.presentation_currency or base
+		rate = get_rate_as_at(filters.to_date, currency, base) if currency != base else 1
+		currencies[company] = (currency, rate)
+	rows, depths = [], {}
+	for account in accounts:
+		if not by_account[account.name] and not cint(filters.show_zero_values):
+			continue
+		depths[account.name] = depths.get(account.parent_account, -1) + 1
+		currency, rate = currencies[account.company]
+		row = {"account": account.name, "parent_account": account.parent_account,
+			"indent": depths[account.name], "currency": currency}
+		for index, amounts in by_account[account.name].items():
+			opening_dr, opening_cr, debit, credit = (float(amount) / rate for amount in amounts)
+			closing_dr, closing_cr = opening_dr + debit, opening_cr + credit
+			if cint(filters.get("show_net_values", 1)):
+				opening_dr, opening_cr = net_sides(opening_dr, opening_cr)
+				closing_dr, closing_cr = net_sides(closing_dr, closing_cr)
+			for (field, _label), amount in zip(
+				MEASURES, (opening_dr, opening_cr, debit, credit, closing_dr, closing_cr)
+			):
+				row[f"cc_{index}_{field}"] = amount
+		rows.append(row)
+	return rows
+
+
+def net_sides(debit, credit):
+	balance = debit - credit
+	return max(balance, 0), max(-balance, 0)

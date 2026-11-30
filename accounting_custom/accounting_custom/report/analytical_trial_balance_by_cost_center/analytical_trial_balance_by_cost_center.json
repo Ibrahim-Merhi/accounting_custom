@@ -1,0 +1,15 @@
+{
+ "doctype": "Report",
+ "name": "Analytical Trial Balance by Cost Center",
+ "report_name": "Analytical Trial Balance by Cost Center",
+ "module": "Accounting Custom",
+ "ref_doctype": "Account",
+ "report_type": "Script Report",
+ "is_standard": "Yes",
+ "roles": [
+  {"role": "Group CEO"},
+  {"role": "Accounts Manager"},
+  {"role": "Accounts User"},
+  {"role": "Auditor"}
+ ]
+}
