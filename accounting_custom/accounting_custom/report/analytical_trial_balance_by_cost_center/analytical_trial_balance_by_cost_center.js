@@ -32,6 +32,7 @@ frappe.query_reports["Analytical Trial Balance by Cost Center"] = {
 	onload(report) {
 		// Route filters may have started a request before the report's onload hook.
 		report.last_ajax?.abort?.();
+		report.analytical_status?.remove();
 		report.data = [];
 		report.toggle_report(false);
 		report.toggle_message(true, __("Set your filters and click Generate Report."));
@@ -122,37 +123,31 @@ frappe.query_reports["Analytical Trial Balance by Cost Center"] = {
 };
 
 function install_analytical_scrollbar(datatable) {
-	const body = datatable.bodyScrollable;
 	const rtl = datatable.options.direction === "rtl";
+	const grid = $(datatable.datatableWrapper);
+	if (!grid.parent().hasClass("analytical-grid-viewport")) {
+		grid.wrap($("<div>", { class: "analytical-grid-viewport", dir: rtl ? "rtl" : "ltr" }));
+	}
+	const viewport = grid.parent()[0];
+	datatable.header.style.transform = "";
 	const slider = $("<input>", {
 		type: "range", min: 0, max: 0, value: 0, dir: rtl ? "rtl" : "ltr",
 		"aria-label": __("Scroll cost centers horizontally"),
-	}).css({ width: "100%", cursor: "ew-resize" });
-	const bar = $("<div>").addClass("analytical-horizontal-scroll")
-		.append(slider).insertBefore(datatable.header);
-	const sync_position = () => {
-		const offset = body.scrollLeft;
-		slider.val(Math.abs(offset));
-		datatable.header.style.transform = `translateX(${-offset}px)`;
-	};
-	body.addEventListener("scroll", sync_position, { passive: true });
-	let scroll_frame;
+	});
+	const bar = $("<div>", { class: "analytical-horizontal-scroll", dir: rtl ? "rtl" : "ltr" })
+		.append($("<span>").text(__("Cost Centers")), slider).insertBefore(viewport);
+	const sync_position = () => slider.val(Math.abs(viewport.scrollLeft));
+	viewport.addEventListener("scroll", sync_position, { passive: true });
 	slider.on("input", () => {
-		const target = Number(slider.val()) * (rtl ? -1 : 1);
-		cancelAnimationFrame(scroll_frame);
-		scroll_frame = requestAnimationFrame(() => {
-			body.scrollLeft = target;
-			sync_position();
-		});
+		viewport.scrollLeft = Number(slider.val()) * (rtl ? -1 : 1);
 	});
 	datatable.analytical_scroll_cleanup = () => {
-		cancelAnimationFrame(scroll_frame);
-		body.removeEventListener("scroll", sync_position);
+		viewport.removeEventListener("scroll", sync_position);
 		bar.remove();
 	};
 	return {
 		update() {
-			const max = Math.max(0, body.scrollWidth - body.clientWidth);
+			const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
 			slider.attr("max", max);
 			bar.toggle(max > 0);
 			sync_position();
@@ -182,22 +177,43 @@ function ensure_analytical_grid_styles() {
 	if (document.getElementById("analytical-trial-balance-grid-styles")) return;
 	$("<style>", { id: "analytical-trial-balance-grid-styles" }).text(`
 		.analytical-trial-balance-grid {
-			width: 100%; max-width: 100%; contain: inline-size;
+			width: max(100%, var(--analytical-column-width, 100%));
 			--analytical-divider-offset: 3px;
 		}
+		.analytical-grid-viewport { width: 100%; max-width: 100%; overflow-x: auto; }
 		.analytical-trial-balance-grid[dir="rtl"] { --analytical-divider-offset: -3px; }
 		.analytical-trial-balance-grid .analytical-cost-center-divider {
 			box-shadow: inset var(--analytical-divider-offset) 0 var(--text-muted);
 		}
-		.analytical-trial-balance-grid .analytical-horizontal-scroll {
-			padding: 5px 14px; background: var(--control-bg);
-			border-bottom: 1px solid var(--border-color);
+		.analytical-horizontal-scroll {
+			display: flex; align-items: center; gap: 16px; padding: 8px 14px;
+			background: var(--card-bg); border-bottom: 1px solid var(--border-color);
+			color: var(--text-muted); font-size: var(--text-sm); font-weight: 600;
 		}
-		.analytical-trial-balance-grid .analytical-horizontal-scroll input { display: block; margin: 0; }
+		.analytical-horizontal-scroll span { flex: none; }
+		.analytical-horizontal-scroll input {
+			appearance: none; flex: 1; min-width: 0; height: 24px; margin: 0;
+			background: transparent; cursor: ew-resize;
+		}
+		.analytical-horizontal-scroll input::-webkit-slider-runnable-track {
+			height: 8px; border-radius: 8px; background: var(--control-bg);
+		}
+		.analytical-horizontal-scroll input::-webkit-slider-thumb {
+			appearance: none; width: 38px; height: 18px; margin-top: -5px;
+			border-radius: 6px; background: var(--text-muted); border: 2px solid var(--card-bg);
+		}
+		.analytical-horizontal-scroll input::-moz-range-track {
+			height: 8px; border-radius: 8px; background: var(--control-bg);
+		}
+		.analytical-horizontal-scroll input::-moz-range-thumb {
+			width: 34px; height: 14px; border-radius: 6px;
+			background: var(--text-muted); border: 2px solid var(--card-bg);
+		}
+		.analytical-horizontal-scroll input:focus-visible { outline: 2px solid var(--text-muted); }
 		.analytical-trial-balance-grid .dt-scrollable {
 			width: 100% !important;
 			max-width: 100%;
-			overflow-x: auto !important;
+			overflow-x: hidden !important;
 		}
 		.analytical-trial-balance-grid .dt-scrollable .dt-row {
 			min-width: var(--analytical-column-width, 100%);
@@ -219,30 +235,36 @@ function generate_analytical_report(report) {
 	}
 	const request = report.last_ajax;
 	const started = Date.now();
+	report.analytical_status?.remove();
 	const status = $("<div>", { class: "d-flex align-items-center text-muted px-3 py-2", role: "status" })
 		.insertAfter(report.page.page_form);
-	$("<progress>", { class: "mr-2", "aria-label": __("Generating Report") }).appendTo(status);
+	report.analytical_status = status;
+	const progress = $("<progress>", { class: "mr-2", "aria-label": __("Generating Report") }).appendTo(status);
 	const elapsed = $("<span>").appendTo(status);
+	const seconds_elapsed = () => Math.floor((Date.now() - started) / 1000);
 	const update_status = () => elapsed.text(__("Generating report… {0}s elapsed", [
-		Math.floor((Date.now() - started) / 1000),
+		seconds_elapsed(),
 	]));
 	update_status();
 	const timer = setInterval(update_status, 1000);
-	const finish = () => {
+	const finish = (succeeded) => {
 		clearInterval(timer);
-		status.remove();
+		progress.remove();
+		elapsed.text(succeeded
+			? __("Report generated in {0}s", [seconds_elapsed()])
+			: __("Report generation did not complete."));
 		report.analytical_generation = null;
 	};
 	// The native refresh promise only resolves on a successful response.
 	report.analytical_generation = new Promise((resolve) => {
-		const complete = () => {
-			finish();
+		const complete = (succeeded) => {
+			finish(succeeded);
 			resolve();
 		};
-		refresh.then(complete, complete);
+		refresh.then(() => complete(true), () => complete(false));
 		request?.fail?.(() => {
 			report.hide_loading_screen();
-			complete();
+			complete(false);
 		});
 	});
 	return report.analytical_generation;
