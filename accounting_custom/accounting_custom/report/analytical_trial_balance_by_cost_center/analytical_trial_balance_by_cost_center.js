@@ -256,8 +256,7 @@ function generate_analytical_report(report) {
 	const finish = (succeeded) => {
 		frappe.realtime.off(event, update_status);
 		if (succeeded) {
-			progress.prop("value", 100);
-			label.text(__("Report generated · 100%"));
+			status.remove();
 		} else {
 			progress.remove();
 			label.text(__("Report generation did not complete."));
