@@ -207,7 +207,7 @@ CUSTOM_FIELDS = {
 	"Journal Entry": [
 		{
 			"fieldname": "custom_linked_vouchers", "label": "Linked Documents",
-			"fieldtype": "HTML", "insert_after": "custom_finance_remarks", "hidden": 1,
+			"fieldtype": "HTML", "insert_after": "voucher_type", "hidden": 1,
 		},
 		{
 			"fieldname": "custom_finance_remarks", "label": "Finance Remarks",

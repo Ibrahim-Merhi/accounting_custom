@@ -54,12 +54,13 @@ async function show_linked_journal_vouchers(frm) {
 
 	field.$wrapper.empty();
 	$("<label>", { class: "control-label", text: __("Linked Documents") }).appendTo(field.$wrapper);
-	const list = $("<ul>", { class: "list-unstyled mb-0" }).appendTo(field.$wrapper);
 	for (const { doctype, name } of vouchers) {
+		const value = $("<div>", { class: "control-value like-disabled-input" }).appendTo(field.$wrapper);
 		$("<a>", {
 			href: frappe.utils.get_form_link(doctype, name),
-			text: `${__(doctype)} · ${name}`,
-		}).appendTo($("<li>").appendTo(list));
+			text: name,
+			title: __(doctype),
+		}).appendTo(value);
 	}
 	frm.toggle_display(fieldname, true);
 }
