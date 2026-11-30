@@ -28,6 +28,7 @@ frappe.ui.form.on("Journal Entry", {
 		enable_wide_journal_grid(frm);
 		show_more_journal_rows(frm);
 		add_payroll_journal_actions(frm);
+		show_linked_journal_vouchers(frm);
 		if (frm.is_new()) return set_all_journal_exchange_rates(frm);
 	},
 	validate(frm) {
@@ -35,6 +36,33 @@ frappe.ui.form.on("Journal Entry", {
 	},
 });
 
+
+async function show_linked_journal_vouchers(frm) {
+	const fieldname = "custom_linked_vouchers";
+	const field = frm.fields_dict[fieldname];
+	if (!field) return;
+	frm.toggle_display(fieldname, false);
+	field.$wrapper.empty();
+	if (frm.is_new()) return;
+
+	const journal = frm.doc;
+	const { message: vouchers } = await frappe.call({
+		method: "accounting_custom.api.journal_entry.get_linked_vouchers",
+		args: { journal_entry: journal.name },
+	});
+	if (frm.doc !== journal || !vouchers?.length) return;
+
+	field.$wrapper.empty();
+	$("<label>", { class: "control-label", text: __("Linked Documents") }).appendTo(field.$wrapper);
+	const list = $("<ul>", { class: "list-unstyled mb-0" }).appendTo(field.$wrapper);
+	for (const { doctype, name } of vouchers) {
+		$("<a>", {
+			href: frappe.utils.get_form_link(doctype, name),
+			text: `${__(doctype)} · ${name}`,
+		}).appendTo($("<li>").appendTo(list));
+	}
+	frm.toggle_display(fieldname, true);
+}
 
 function add_payroll_journal_actions(frm) {
 	const payroll_reference = (frm.doc.accounts || []).find((row) =>
