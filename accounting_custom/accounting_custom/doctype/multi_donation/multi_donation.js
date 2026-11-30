@@ -8,7 +8,7 @@ frappe.ui.form.on("Multi Donation", {
 		set_queries(frm);
 		add_approval_actions(frm);
 		if (!frm.is_new()) {
-			frm.add_custom_button(__("Print Selected Donations"), () => print_selected_donations(frm));
+			frm.add_custom_button(__("Select Donations to Print"), () => print_selected_donations(frm));
 		}
 		if (frm.doc.journal_entry) {
 			frm.add_custom_button(__("View Journal Entry"), () => {
