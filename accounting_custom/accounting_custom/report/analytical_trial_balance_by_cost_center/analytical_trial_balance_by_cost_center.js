@@ -29,6 +29,19 @@ frappe.query_reports["Analytical Trial Balance by Cost Center"] = {
 	name_field: "account",
 	parent_field: "parent_account",
 	initial_depth: 3,
+	onload(report) {
+		const label = __("Generate Report");
+		if (!report.page.inner_toolbar.find(`button[data-label="${encodeURIComponent(label)}"]`).length) {
+			report.page.add_inner_button(label, () => generate_analytical_report(report), null, "primary");
+		}
+	},
+	formatter(value, row, column, data, default_formatter) {
+		if (data?.is_total && column.fieldname === "account") {
+			return `<strong>${frappe.utils.escape_html(data.account)}</strong>`;
+		}
+		const formatted = default_formatter(value, row, column, data);
+		return data?.is_total ? `<strong>${formatted}</strong>` : formatted;
+	},
 	after_datatable_render(datatable) {
 		datatable.cost_center_heading_observer?.disconnect();
 		datatable.header.querySelector(".cost-center-heading-strip")?.remove();
@@ -59,12 +72,72 @@ frappe.query_reports["Analytical Trial Balance by Cost Center"] = {
 			group.cells.push(cell);
 		}
 		const sync_widths = () => {
+			let table_width = 0;
 			for (const group of groups) {
-				group.heading.css("width", group.cells.reduce((width, cell) => width + cell.offsetWidth, 0));
+				const width = group.cells.reduce((sum, cell) => sum + cell.offsetWidth, 0);
+				group.heading.css("width", width);
+				table_width += width;
 			}
+			datatable.datatableWrapper.style.setProperty("--analytical-column-width", `${table_width}px`);
 		};
+		datatable.datatableWrapper.classList.add("analytical-trial-balance-grid");
+		ensure_analytical_grid_styles();
 		sync_widths();
 		datatable.cost_center_heading_observer = new ResizeObserver(sync_widths);
 		cells.forEach((cell) => datatable.cost_center_heading_observer.observe(cell));
 	},
 };
+
+function ensure_analytical_grid_styles() {
+	if (document.getElementById("analytical-trial-balance-grid-styles")) return;
+	$("<style>", { id: "analytical-trial-balance-grid-styles" }).text(`
+		.analytical-trial-balance-grid { width: 100%; max-width: 100%; contain: inline-size; }
+		.analytical-trial-balance-grid .dt-scrollable {
+			width: 100% !important;
+			max-width: 100%;
+			overflow-x: auto !important;
+		}
+		.analytical-trial-balance-grid .dt-scrollable .dt-row {
+			min-width: var(--analytical-column-width, 100%);
+		}
+	`).appendTo(document.head);
+}
+
+function generate_analytical_report(report) {
+	if (report.analytical_generation) return report.analytical_generation;
+	let refresh;
+	try {
+		refresh = report.refresh(true);
+	} catch (error) {
+		if (error !== "Filter missing") throw error;
+		return;
+	}
+	const request = report.last_ajax;
+	const started = Date.now();
+	let progress_visible = false;
+	const timer = setInterval(() => {
+		const seconds = (Date.now() - started) / 1000;
+		const percent = Math.min(95, Math.round(100 * seconds / (seconds + 4)));
+		progress_visible = true;
+		frappe.show_progress(__("Generating Report"), percent, 100,
+			__("Estimated progress · {0}s elapsed", [Math.floor(seconds)]));
+	}, 500);
+	const finish = () => {
+		clearInterval(timer);
+		if (progress_visible) frappe.hide_progress();
+		report.analytical_generation = null;
+	};
+	// The native refresh promise only resolves on a successful response.
+	report.analytical_generation = new Promise((resolve) => {
+		const complete = () => {
+			finish();
+			resolve();
+		};
+		refresh.then(complete, complete);
+		request?.fail?.(() => {
+			report.hide_loading_screen();
+			complete();
+		});
+	});
+	return report.analytical_generation;
+}

@@ -111,11 +111,13 @@ def build_rows(filters, centers, balances):
 	)
 	account_by_name = {account.name: account for account in accounts}
 	by_account = defaultdict(dict)
+	direct_rows = defaultdict(dict)
 	for row in balances:
 		if row.account in account_by_name and row.cost_center in names:
 			amounts = [row.opening_dr, row.opening_cr, row.debit, row.credit]
 			if any(amounts):
 				by_account[row.account][names[row.cost_center]] = amounts
+				direct_rows[row.account][names[row.cost_center]] = tuple(amounts)
 	for account in reversed(accounts):
 		if account.parent_account not in account_by_name:
 			continue
@@ -131,6 +133,7 @@ def build_rows(filters, centers, balances):
 		rate = get_rate_as_at(filters.to_date, currency, base) if currency != base else 1
 		currencies[company] = (currency, rate)
 	rows, depths = [], {}
+	totals = defaultdict(lambda: defaultdict(float))
 	for account in accounts:
 		if not by_account[account.name] and not cint(filters.show_zero_values):
 			continue
@@ -139,17 +142,34 @@ def build_rows(filters, centers, balances):
 		row = {"account": account.name, "parent_account": account.parent_account,
 			"indent": depths[account.name], "currency": currency}
 		for index, amounts in by_account[account.name].items():
-			opening_dr, opening_cr, debit, credit = (float(amount) / rate for amount in amounts)
-			closing_dr, closing_cr = opening_dr + debit, opening_cr + credit
-			if cint(filters.get("show_net_values", 1)):
-				opening_dr, opening_cr = net_sides(opening_dr, opening_cr)
-				closing_dr, closing_cr = net_sides(closing_dr, closing_cr)
-			for (field, _label), amount in zip(
-				MEASURES, (opening_dr, opening_cr, debit, credit, closing_dr, closing_cr)
-			):
-				row[f"cc_{index}_{field}"] = amount
+			row.update(balance_cells(index, amounts, rate, filters))
+		# Group accounts include child balances, so total direct postings only.
+		for index, amounts in direct_rows[account.name].items():
+			for field, amount in balance_cells(index, amounts, rate, filters).items():
+				totals[currency][field] += amount
 		rows.append(row)
+	for currency, amounts in totals.items():
+		label = _("Total") if len(totals) == 1 else _("Total ({0})").format(currency)
+		if len(totals) == 1:
+			for index in range(len(centers)):
+				for field, _label in MEASURES:
+					amounts.setdefault(f"cc_{index}_{field}", 0)
+		rows.append({"account": label, "indent": 0, "is_total": 1, "currency": currency, **amounts})
 	return rows
+
+
+def balance_cells(index, amounts, rate, filters):
+	opening_dr, opening_cr, debit, credit = (float(amount) / rate for amount in amounts)
+	closing_dr, closing_cr = opening_dr + debit, opening_cr + credit
+	if cint(filters.get("show_net_values", 1)):
+		opening_dr, opening_cr = net_sides(opening_dr, opening_cr)
+		closing_dr, closing_cr = net_sides(closing_dr, closing_cr)
+	return {
+		f"cc_{index}_{field}": amount
+		for (field, _label), amount in zip(
+			MEASURES, (opening_dr, opening_cr, debit, credit, closing_dr, closing_cr)
+		)
+	}
 
 
 def net_sides(debit, credit):
