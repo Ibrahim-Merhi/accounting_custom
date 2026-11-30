@@ -3,6 +3,7 @@ from frappe import _
 from frappe.utils import flt
 
 from accounting_custom.utils.arabic_amount import arabic_amount_in_words
+from accounting_custom.utils.hijri import format_hijri_date
 
 
 def payment_receipts(doc):
@@ -46,6 +47,7 @@ def multi_donation_receipts(doc):
 		receipt.is_anonymous_male = False
 		receipt.is_anonymous_female = False
 		receipt.payments = [row]
+		receipt.custom_hijri_date = doc.get("custom_hijri_date") or format_hijri_date(doc.posting_date)
 		receipt.custom_amount_in_words_arabic = arabic_amount_in_words(row.donation_amount, row.currency)
 		receipts.append(receipt)
 	return receipts

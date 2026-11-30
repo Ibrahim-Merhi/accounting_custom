@@ -4,7 +4,7 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "header_section", "naming_series", "company", "posting_date", "column_break_header", "custom_branch", "cost_center", "journal_entry",
+  "header_section", "naming_series", "company", "posting_date", "custom_hijri_date", "column_break_header", "custom_branch", "cost_center", "journal_entry",
   "accounting_section", "donor_account", "received_in_account", "column_break_accounts", "remarks", "custom_company_currency",
   "totals_section", "total_usd", "total_lbp", "base_donation_amount", "usd_currency", "lbp_currency",
   "approval_section", "approval_status", "approved_by", "column_break_approval", "approved_on", "finance_notes",
@@ -15,6 +15,7 @@
   {"fieldname": "naming_series", "fieldtype": "Select", "label": "Naming Series", "options": "MDON-.YYYY.-.#####"},
   {"fieldname": "company", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Company", "no_default": 1, "options": "Company", "reqd": 1},
   {"default": "Today", "fieldname": "posting_date", "fieldtype": "Date", "in_list_view": 1, "label": "Date", "reqd": 1},
+  {"fieldname": "custom_hijri_date", "fieldtype": "Data", "label": "Hijri Date", "read_only": 1},
   {"fieldname": "column_break_header", "fieldtype": "Column Break"},
   {"fieldname": "custom_branch", "fieldtype": "Link", "label": "Branch", "options": "Branch", "reqd": 1},
   {"fieldname": "cost_center", "fieldtype": "Link", "label": "Cost Center", "options": "Cost Center", "reqd": 1},

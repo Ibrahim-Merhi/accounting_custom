@@ -4,6 +4,7 @@ frappe.ui.form.on("Multi Donation", {
 	},
 
 	refresh(frm) {
+		if (frm.is_new()) set_multi_donation_hijri_date(frm);
 		set_queries(frm);
 		add_approval_actions(frm);
 		if (!frm.is_new()) {
@@ -32,9 +33,20 @@ frappe.ui.form.on("Multi Donation", {
 	},
 
 	posting_date(frm) {
+		set_multi_donation_hijri_date(frm);
 		refresh_rates(frm);
 	},
 });
+
+function set_multi_donation_hijri_date(frm) {
+	const date = frm.doc.posting_date;
+	if (!date) return frm.set_value("custom_hijri_date", null);
+	const parts = new Intl.DateTimeFormat("en-US-u-ca-islamic-umalqura", {
+		year: "numeric", month: "numeric", day: "numeric", timeZone: "UTC",
+	}).formatToParts(new Date(`${date}T12:00:00Z`));
+	const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+	return frm.set_value("custom_hijri_date", `${year}/${month}/${day}`);
+}
 
 frappe.ui.form.on("Multi Donation Detail", {
 	donor(frm, cdt, cdn) {

@@ -20,6 +20,7 @@ from accounting_custom.accounting.journal_posting import (
 	sync_linked_draft_journal_entry,
 )
 from accounting_custom.api.exchange_rate import get_company_exchange_rate
+from accounting_custom.utils.hijri import format_hijri_date
 
 
 class MultiDonation(AccountsController):
@@ -44,6 +45,7 @@ class MultiDonation(AccountsController):
 		self._set_company_currency()
 		validate_accounting_payment_branch(self)
 		self._validate_header()
+		self.custom_hijri_date = format_hijri_date(self.posting_date)
 		self._set_row_values()
 		self._set_totals()
 		self._validate_company_links()
