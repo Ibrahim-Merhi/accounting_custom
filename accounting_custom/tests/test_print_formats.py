@@ -219,6 +219,21 @@ class TestMuntadaPrintFormats(TestCase):
 		self.assertNotIn('user.full_name or ""', html)
 		self.assertNotIn("m_tazkarji_receiver_stamp.jpg", html)
 
+	def test_payment_prefers_arabic_employee_name_and_preserves_fallback(self):
+		template = _payment_html('{{ doc.donor_name or doc.donor or "" }}')
+		doc = frappe._dict(custom_accounting_rows_copy=[
+			frappe._dict(party_type="Employee", party="EMP-1", party_name="English Name"),
+			frappe._dict(party_type="Employee", party="EMP-2", party_name="Fallback"),
+			frappe._dict(party_type="Supplier", party="SUP-1", party_name="Supplier"),
+		])
+		names = {"EMP-1": "اسم الموظف", "EMP-2": "  "}
+		api = frappe._dict(
+			get_meta=lambda dt: frappe._dict(has_field=lambda field: field == "custom_employee_name_ar"),
+			db=frappe._dict(get_value=lambda dt, key, field: names[key]),
+		)
+		rendered = frappe.render_template(template, {"doc": doc, "frappe": api})
+		self.assertEqual(rendered.strip(), "اسم الموظف، Fallback، Supplier")
+
 	def test_payment_replaces_already_transformed_donor_block(self):
 		donation_template = _donation_donor_display_html(
 			'<span>{{ doc.donor_name or doc.donor or "" }}</span>'

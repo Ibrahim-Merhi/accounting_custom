@@ -341,6 +341,13 @@ def _tullabi_html(html):
 	return re.sub(r'(<img\s+[^>]*?src=")[^"]+("[^>]*>)', rf'\g<1>{logo}\g<2>', html, count=1)
 
 
+ROW_PARTY_DISPLAY = '{% set party_display = payment_row.party_name or payment_row.party or "" %}'
+PAYMENT_PARTY_DISPLAY = ROW_PARTY_DISPLAY + """
+    {% if payment_row.party_type == "Employee" and payment_row.party and frappe.get_meta("Employee").has_field("custom_employee_name_ar") %}
+        {% set party_display = (frappe.db.get_value("Employee", payment_row.party, "custom_employee_name_ar") or "") | trim or party_display %}
+    {% endif %}"""
+
+
 def _muntada_voucher_html(payment, donation=False):
 	title = "سند صرف" if payment else "سند قبض"
 	party_label = "يُصرف إلى:" if payment else "وصلنا من:"
@@ -371,7 +378,7 @@ def _muntada_voucher_html(payment, donation=False):
 {{% set donor_display_name = "فاعل خير" if doc.is_anonymous_male else ("فاعلة خير" if doc.is_anonymous_female else (((donor_professional_title ~ " ") if donor_professional_title else "") ~ (doc.donor_name or doc.donor or ""))) %}}
 {{% set party_names = namespace(values=[]) %}}
 {{% for payment_row in payment_rows %}}
-  {{% set party_display = payment_row.party_name or payment_row.party or "" %}}
+  {PAYMENT_PARTY_DISPLAY if payment else ROW_PARTY_DISPLAY}
   {{% if party_display and party_display not in party_names.values %}}
     {{% set party_names.values = party_names.values + [party_display] %}}
   {{% endif %}}
@@ -534,7 +541,7 @@ def _payment_html(html):
 	payment_party_names = f'''{PAYMENT_PARTY_START}
 {{% set payment_party_names = namespace(values=[]) %}}
 {{% for payment_row in doc.custom_accounting_rows_copy or [] %}}
-    {{% set party_display = payment_row.party_name or payment_row.party or "" %}}
+    {PAYMENT_PARTY_DISPLAY}
     {{% if party_display and party_display not in payment_party_names.values %}}
         {{% set payment_party_names.values = payment_party_names.values + [party_display] %}}
     {{% endif %}}

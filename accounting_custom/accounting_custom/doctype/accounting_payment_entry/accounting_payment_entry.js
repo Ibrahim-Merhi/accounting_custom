@@ -4,6 +4,7 @@ frappe.ui.form.on("Accounting Payment Entry", {
 	},
 
 	refresh(frm) {
+		if (/^ar(-|$)/i.test(frappe.boot.lang)) setup_arabic_payment_titles(frm);
 		set_payment_queries(frm);
 		add_payment_approval_actions(frm);
 		if (frm.doc.posting_date) set_hijri_date(frm);
@@ -28,6 +29,44 @@ frappe.ui.form.on("Accounting Payment Entry", {
 		(frm.doc.custom_accounting_rows_copy || []).forEach((row) => update_row_rate(frm, row));
 	},
 });
+
+function setup_arabic_payment_titles(frm) {
+	const grid = frm.fields_dict.custom_accounting_rows_copy.grid;
+	const titles = new Map();
+	const fields = {
+		account: ["Account", "custom_account_name_arabic"],
+		cost_center: ["Cost Center", "custom_cost_center_name_arabic"],
+		party: ["Employee", "custom_employee_name_ar"],
+		party_name: ["Employee", "custom_employee_name_ar"],
+	};
+
+	// Keep link IDs and saved party names independent of the viewer's language.
+	for (const [field, [doctype, nameField]] of Object.entries(fields)) {
+		grid.update_docfield_property(field, "formatter", (value, df, options, row) => {
+			const isParty = field === "party" || field === "party_name";
+			const id = isParty ? row?.party : value;
+			let title;
+			if (id && (!isParty || row.party_type === "Employee")) {
+				const key = doctype + ":" + id;
+				if (!titles.has(key)) {
+					titles.set(key, null);
+					frappe.db.get_value(doctype, id, nameField).then(({ message }) => {
+						const name = message?.[nameField]?.trim();
+						if (!name) return;
+						titles.set(key, name);
+						grid.debounced_refresh();
+					}).catch(() => titles.delete(key));
+				}
+				title = titles.get(key);
+			}
+			if (field === "party_name") return frappe.utils.escape_html(title || value || "");
+			if (!title) return frappe.form.formatters.Link(value, df, options, row);
+			const label = frappe.utils.escape_html(title);
+			if (!frappe.model.can_read(doctype)) return label;
+			return frappe.form.formatters.Link(value, df, { ...options, label: title }, row);
+		});
+	}
+}
 
 function add_payment_approval_actions(frm) {
 	if (frm.is_new() || frm.doc.docstatus !== 0) return;
