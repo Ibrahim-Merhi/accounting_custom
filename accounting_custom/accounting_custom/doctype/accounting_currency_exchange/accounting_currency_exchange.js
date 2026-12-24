@@ -4,7 +4,7 @@ frappe.ui.form.on("Accounting Currency Exchange", {
 	},
 	refresh(frm) {
 		set_accounting_currency_exchange_queries(frm);
-		if (frm.doc.journal_entry) {
+		if (frm.doc.docstatus === 1 && frm.doc.journal_entry) {
 			frm.add_custom_button(__("View Journal Entry"), () => {
 				frappe.set_route("Form", "Journal Entry", frm.doc.journal_entry);
 			});
