@@ -360,6 +360,59 @@ PAYMENT_PARTY_DISPLAY = ROW_PARTY_DISPLAY + """
     {% endif %}"""
 
 
+PAYMENT_NAMES = f'''{PAYMENT_PARTY_START}
+{{% set payment_party_names = namespace(values=[]) %}}
+{{% for payment_row in doc.custom_accounting_rows_copy or [] %}}
+    {PAYMENT_PARTY_DISPLAY}
+    {{% if party_display and party_display not in payment_party_names.values %}}
+        {{% set payment_party_names.values = payment_party_names.values + [party_display] %}}
+    {{% endif %}}
+{{% endfor %}}
+{{{{ payment_party_names.values | join("، ") }}}}
+{PAYMENT_PARTY_END}'''
+LEGACY_PAYMENT_NAMES = '{{ doc.custom_accounting_rows_copy | map(attribute="party_name") | select | unique | join("، ") }}'
+
+
+def _upgrade_payment_names(html):
+	# Only replace payee expressions, keeping site-specific branding and layout.
+	html = re.sub(
+		re.escape(PAYMENT_PARTY_START) + ".*?" + re.escape(PAYMENT_PARTY_END),
+		lambda _: PAYMENT_NAMES, html, flags=re.DOTALL,
+	)
+	html = html.replace(LEGACY_PAYMENT_NAMES, PAYMENT_NAMES)
+	if PAYMENT_PARTY_DISPLAY not in html:
+		raise ValueError("Unrecognized payment voucher payee expression. No changes saved.")
+	return html
+
+
+def repair_payment_names(entry=None):
+	"""Upgrade the installed voucher independently of fixture and migration order."""
+	from frappe.utils.jinja import validate_template
+	from frappe.www.printview import get_html_and_style
+
+	voucher = frappe.get_doc("Print Format", PAYMENT_NAME, for_update=True)
+	if voucher.doc_type != "Accounting Payment Entry":
+		raise ValueError("Unexpected payment print format document type")
+	html = _upgrade_payment_names(voucher.html)
+	validate_template(html)
+	changed = html != voucher.html
+	if changed:
+		voucher.db_set("html", html)
+	frappe.clear_document_cache("Print Format", PAYMENT_NAME)
+	if frappe.db.get_value("Print Format", PAYMENT_NAME, "html") != html:
+		raise ValueError("Payment voucher update was not persisted")
+	if entry:
+		doc = frappe.get_doc(voucher.doc_type, entry)
+		rendered = get_html_and_style(voucher.doc_type, name=entry, print_format=PAYMENT_NAME)["html"]
+		from accounting_custom.utils.voucher_print import payment_employee_arabic_name
+
+		names = [payment_employee_arabic_name(r.party) for r in doc.custom_accounting_rows_copy
+			if r.party_type == "Employee" and r.party]
+		if not names or not all(name and name in rendered for name in names):
+			raise ValueError("Arabic payee missing from rendered payment voucher")
+	return {"updated": changed, "verified_entry": entry}
+
+
 def _muntada_voucher_html(payment, donation=False):
 	title = "سند صرف" if payment else "سند قبض"
 	party_label = "يُصرف إلى:" if payment else "وصلنا من:"
@@ -550,20 +603,10 @@ def _payment_html(html):
 	html = html.replace(old_amounts, new_amounts, 1)
 	html = html.replace("سند قبض", "سند صرف")
 	html = html.replace("وصلنا من:", "يُصرف إلى:", 1)
-	payment_party_names = f'''{PAYMENT_PARTY_START}
-{{% set payment_party_names = namespace(values=[]) %}}
-{{% for payment_row in doc.custom_accounting_rows_copy or [] %}}
-    {PAYMENT_PARTY_DISPLAY}
-    {{% if party_display and party_display not in payment_party_names.values %}}
-        {{% set payment_party_names.values = payment_party_names.values + [party_display] %}}
-    {{% endif %}}
-{{% endfor %}}
-{{{{ payment_party_names.values | join("، ") }}}}
-{PAYMENT_PARTY_END}'''
 	if PAYMENT_PARTY_START in html:
 		html = re.sub(
 			re.escape(PAYMENT_PARTY_START) + r".*?" + re.escape(PAYMENT_PARTY_END),
-			payment_party_names,
+			PAYMENT_NAMES,
 			html,
 			count=1,
 			flags=re.DOTALL,
@@ -571,13 +614,13 @@ def _payment_html(html):
 	elif DONOR_DISPLAY_START in html:
 		html = re.sub(
 			re.escape(DONOR_DISPLAY_START) + r".*?" + re.escape(DONOR_DISPLAY_END),
-			payment_party_names,
+			PAYMENT_NAMES,
 			html,
 			count=1,
 			flags=re.DOTALL,
 		)
 	else:
-		html = html.replace('{{ doc.donor_name or doc.donor or "" }}', payment_party_names, 1)
+		html = html.replace('{{ doc.donor_name or doc.donor or "" }}', PAYMENT_NAMES, 1)
 	html = html.replace("DONOR NAME + PHONE", "PAYEE + REFERENCE")
 	html = html.replace("رقم الهاتف:", "الفرع:", 1)
 	html = html.replace(

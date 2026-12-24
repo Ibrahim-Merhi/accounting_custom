@@ -226,6 +226,20 @@ class TestMuntadaPrintFormats(TestCase):
 		self.assertNotIn('user.full_name or ""', html)
 		self.assertNotIn("m_tazkarji_receiver_stamp.jpg", html)
 
+	def test_repair_preserves_layout_and_upgrades_all_payment_branches(self):
+		from accounting_custom.setup.print_formats import (
+			LEGACY_PAYMENT_NAMES, PAYMENT_NAMES, PAYMENT_PARTY_DISPLAY, ROW_PARTY_DISPLAY,
+			_upgrade_payment_names,
+		)
+
+		old = PAYMENT_NAMES.replace(PAYMENT_PARTY_DISPLAY, ROW_PARTY_DISPLAY)
+		html = "logo" + old + old + LEGACY_PAYMENT_NAMES + "footer"
+		updated = _upgrade_payment_names(html)
+		self.assertEqual(updated, "logo" + PAYMENT_NAMES * 3 + "footer")
+		self.assertEqual(_upgrade_payment_names(updated), updated)
+		with self.assertRaises(ValueError):
+			_upgrade_payment_names("unknown layout")
+
 	def test_payment_prefers_arabic_employee_name_and_preserves_fallback(self):
 		template = _payment_html('{{ doc.donor_name or doc.donor or "" }}')
 		doc = frappe._dict(custom_accounting_rows_copy=[

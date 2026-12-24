@@ -35,6 +35,7 @@ if ! bench --site "$SITE" list-apps | grep -qx "$APP_NAME"; then
 fi
 
 bench --site "$SITE" migrate
+bench --site "$SITE" execute accounting_custom.setup.print_formats.repair_payment_names
 bench build --app "$APP_NAME"
 bench --site "$SITE" clear-cache
 bench --site "$SITE" execute accounting_custom.verification.assert_accounting_program
