@@ -36,8 +36,8 @@ function setup_arabic_payment_titles(frm) {
 	const fields = {
 		account: ["Account", "custom_account_name_arabic"],
 		cost_center: ["Cost Center", "custom_cost_center_name_arabic"],
-		party: ["Employee", "custom_employee_name_ar"],
-		party_name: ["Employee", "custom_employee_name_ar"],
+		party: ["Employee"],
+		party_name: ["Employee"],
 	};
 
 	// Keep link IDs and saved party names independent of the viewer's language.
@@ -50,8 +50,11 @@ function setup_arabic_payment_titles(frm) {
 				const key = doctype + ":" + id;
 				if (!titles.has(key)) {
 					titles.set(key, null);
-					frappe.db.get_value(doctype, id, nameField).then(({ message }) => {
-						const name = message?.[nameField]?.trim();
+					const lookup = isParty
+						? frappe.call("accounting_custom.utils.voucher_print.payment_employee_title", { employee: id })
+						: frappe.db.get_value(doctype, id, nameField);
+					lookup.then(({ message }) => {
+						const name = isParty ? message : message?.[nameField]?.trim();
 						if (!name) return;
 						titles.set(key, name);
 						grid.debounced_refresh();

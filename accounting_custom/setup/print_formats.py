@@ -176,11 +176,23 @@ def _standard_company_html(html):
 	"""Return the standard branch of an already-wrapped format."""
 	if MUNTADA_CONDITIONAL_START not in html:
 		return html
-	standard_start = html.find("{% else %}") + len("{% else %}")
-	standard_end = html.rfind("{% endif %}\n" + MUNTADA_CONDITIONAL_END)
-	if standard_start < len("{% else %}") or standard_end < standard_start:
-		return html
-	return html[standard_start:standard_end].strip()
+	# Company variants contain their own conditionals and loops.
+	depth = 0
+	start = None
+	for tag in re.compile(r"{%-?\s*(if|for|else|endif|endfor)\b.*?-?%}", re.S).finditer(
+		html, html.index(MUNTADA_CONDITIONAL_START)
+	):
+		kind = tag.group(1)
+		if kind in ("if", "for"):
+			depth += 1
+		elif kind == "else":
+			if depth == 1:
+				start = tag.end()
+		else:
+			depth -= 1
+			if depth == 0 and start is not None:
+				return html[start:tag.start()].strip()
+	return html
 
 
 def _company_conditional_html(standard_html, muntada_html, islam_forum_html=None):
@@ -343,8 +355,8 @@ def _tullabi_html(html):
 
 ROW_PARTY_DISPLAY = '{% set party_display = payment_row.party_name or payment_row.party or "" %}'
 PAYMENT_PARTY_DISPLAY = ROW_PARTY_DISPLAY + """
-    {% if payment_row.party_type == "Employee" and payment_row.party and frappe.get_meta("Employee").has_field("custom_employee_name_ar") %}
-        {% set party_display = (frappe.db.get_value("Employee", payment_row.party, "custom_employee_name_ar") or "") | trim or party_display %}
+    {% if payment_row.party_type == "Employee" and payment_row.party %}
+        {% set party_display = payment_employee_arabic_name(payment_row.party) or party_display %}
     {% endif %}"""
 
 

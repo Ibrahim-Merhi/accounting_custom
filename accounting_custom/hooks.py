@@ -82,6 +82,7 @@ doctype_list_js = {
 jinja = {
 	"methods": [
 		"accounting_custom.utils.voucher_print.payment_receipts",
+		"accounting_custom.utils.voucher_print.payment_employee_arabic_name",
 		"accounting_custom.utils.voucher_print.multi_donation_receipts",
 	],
 }

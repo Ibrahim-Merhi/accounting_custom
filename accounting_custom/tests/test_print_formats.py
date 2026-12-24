@@ -39,9 +39,10 @@ class TestMuntadaPrintFormats(TestCase):
 				("Donation Entry", "سند قبض"),
 				("Accounting Payment Entry", "سند صرف"),
 				("Accounting Receipt Entry", "سند قبض محاسبي"),
+				("Multi Donation", "سند قبض - تبرعات متعددة"),
 			],
 		)
-		self.assertEqual(clear_cache.call_count, 3)
+		self.assertEqual(clear_cache.call_count, 4)
 
 	def test_journal_voucher_supports_manual_remarks_and_requested_party_columns(self):
 		self.assertIn('doc.user_remark or doc.remark or ""', JOURNAL_VOUCHER_HTML)
@@ -180,6 +181,12 @@ class TestMuntadaPrintFormats(TestCase):
 		self.assertNotIn("STANDARD DESIGN", islam_forum)
 		self.assertEqual(_standard_company_html(template), "STANDARD DESIGN")
 
+	def test_rebuilding_voucher_skips_nested_else(self):
+		variant = "{% if doc.donor %}A{% else %}B{% endif %}"
+		standard = "{% for row in rows %}X{% else %}Y{% endfor %}"
+		template = _company_conditional_html(standard, variant, variant)
+		self.assertEqual(_standard_company_html(template), standard)
+
 	def test_islam_forum_keeps_layout_and_rebrands_organization(self):
 		standard = """<div class="organization-name organization-layout-v2">
 		<span class="organization-primary">Old Name</span></div>
@@ -226,12 +233,17 @@ class TestMuntadaPrintFormats(TestCase):
 			frappe._dict(party_type="Employee", party="EMP-2", party_name="Fallback"),
 			frappe._dict(party_type="Supplier", party="SUP-1", party_name="Supplier"),
 		])
-		names = {"EMP-1": "اسم الموظف", "EMP-2": "  "}
-		api = frappe._dict(
-			get_meta=lambda dt: frappe._dict(has_field=lambda field: field == "custom_employee_name_ar"),
-			db=frappe._dict(get_value=lambda dt, key, field: names[key]),
-		)
-		rendered = frappe.render_template(template, {"doc": doc, "frappe": api})
+		from accounting_custom.utils.voucher_print import payment_employee_arabic_name
+
+		records = {
+			"EMP-1": frappe._dict(custom_master_employee="MASTER", employee_name="English Name"),
+			"MASTER": frappe._dict(custom_first_name_ar="اسم", custom_last_name_ar="الموظف"),
+			"EMP-2": frappe._dict(custom_employee_name_ar="  "),
+		}
+		with patch("frappe.db.get_value", side_effect=lambda dt, key, *a, **kw: records[key]), patch("frappe.get_meta"):
+			rendered = frappe.render_template(template, {
+				"doc": doc, "payment_employee_arabic_name": payment_employee_arabic_name,
+			})
 		self.assertEqual(rendered.strip(), "اسم الموظف، Fallback، Supplier")
 
 	def test_payment_replaces_already_transformed_donor_block(self):

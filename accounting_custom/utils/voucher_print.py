@@ -1,9 +1,45 @@
+import re
+
 import frappe
 from frappe import _
 from frappe.utils import flt
 
 from accounting_custom.utils.arabic_amount import arabic_amount_in_words
 from accounting_custom.utils.hijri import format_hijri_date
+
+
+def payment_employee_arabic_name(employee):
+	"""Resolve a payment party through its linked payroll identity, never by matching names."""
+	meta = frappe.get_meta("Employee")
+	fields = ["employee_name"] + [
+		field for field in (
+			"custom_master_employee", "custom_employee_name_ar",
+			"custom_first_name_ar", "custom_middle_name_ar", "custom_last_name_ar",
+		) if meta.has_field(field)
+	]
+	record = frappe.db.get_value("Employee", employee, fields, as_dict=True)
+	if not record:
+		return ""
+	records = [record]
+	if record.custom_master_employee and record.custom_master_employee != employee:
+		master = frappe.db.get_value("Employee", record.custom_master_employee, fields, as_dict=True)
+		if master:
+			records.append(master)
+	for person in records:
+		parts = [person.custom_first_name_ar, person.custom_middle_name_ar, person.custom_last_name_ar]
+		for candidate in (person.custom_employee_name_ar, " ".join(p.strip() for p in parts if p)):
+			if candidate and re.search("[ء-ي]", candidate):
+				return candidate.strip()
+	for person in records:
+		if re.search("[ء-ي]", person.employee_name or ""):
+			return person.employee_name.strip()
+	return ""
+
+
+@frappe.whitelist()
+def payment_employee_title(employee: str):
+	frappe.has_permission("Employee", "read", doc=employee, throw=True)
+	return payment_employee_arabic_name(employee)
 
 
 def payment_receipts(doc):
