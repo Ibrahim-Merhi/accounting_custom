@@ -41,6 +41,25 @@ def can_submit_payment(user, roles):
 
 
 class AccountingPaymentEntry(AccountsController):
+	def _employee_titles(self):
+		from accounting_custom.utils.voucher_print import payment_employee_arabic_name
+
+		employees = {r.party for r in self.custom_accounting_rows_copy if r.party_type == "Employee" and r.party}
+		return {employee: payment_employee_arabic_name(employee) for employee in employees}
+
+	def onload(self):
+		super().onload()
+		if (frappe.local.lang or "").startswith("ar"):
+			self.set_onload("payment_employee_titles", self._employee_titles())
+
+	def before_print(self, settings=None):
+		super().before_print(settings)
+		# Older vouchers read party_name directly from the print document.
+		titles = self._employee_titles()
+		for row in self.custom_accounting_rows_copy:
+			if row.party_type == "Employee" and titles.get(row.party):
+				row.party_name = titles[row.party]
+
 	def _reset_amendment_state(self):
 		if self.docstatus != 0 or not self.amended_from or not self.is_new():
 			return

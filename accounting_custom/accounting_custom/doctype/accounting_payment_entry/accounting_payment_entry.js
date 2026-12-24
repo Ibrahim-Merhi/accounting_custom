@@ -4,7 +4,7 @@ frappe.ui.form.on("Accounting Payment Entry", {
 	},
 
 	refresh(frm) {
-		if (/^ar(-|$)/i.test(frappe.boot.lang)) setup_arabic_payment_titles(frm);
+		if (/^ar([-_]|$)/i.test(frappe.boot.lang)) setup_arabic_payment_titles(frm);
 		set_payment_queries(frm);
 		add_payment_approval_actions(frm);
 		if (frm.doc.posting_date) set_hijri_date(frm);
@@ -30,9 +30,38 @@ frappe.ui.form.on("Accounting Payment Entry", {
 	},
 });
 
+function bind_payment_party(frm, control) {
+	if (!control || control.payment_title_bound) return;
+	control.payment_title_bound = true;
+	const original = control.set_link_title;
+	control.set_link_title = function(value) {
+		const title = this.get_options() === "Employee" && frm.payment_titles.get("Employee:" + value);
+		if (title) return this.translate_and_set_input_value(title, value);
+		return original.call(this, value);
+	};
+	control.refresh();
+}
+
 function setup_arabic_payment_titles(frm) {
 	const grid = frm.fields_dict.custom_accounting_rows_copy.grid;
-	const titles = new Map();
+	const titles = frm.payment_titles = new Map();
+	for (const [id, name] of Object.entries(frm.doc.__onload?.payment_employee_titles || {})) {
+		titles.set("Employee:" + id, name);
+	}
+
+	// Inline editors are created lazily, after the static cell is clicked.
+	function bindRow(row) {
+		if (row.grid !== grid || row.payment_editor_bound) return;
+		row.payment_editor_bound = true;
+		const make = row.make_control;
+		row.make_control = function(column) {
+			const result = make.call(this, column);
+			bind_payment_party(frm, this.on_grid_fields_dict.party);
+			return result;
+		};
+	}
+	$(frm.wrapper).off("grid-row-render.paymentTitles")
+		.on("grid-row-render.paymentTitles", (_, row) => bindRow(row));
 	const fields = {
 		account: ["Account", "custom_account_name_arabic"],
 		cost_center: ["Cost Center", "custom_cost_center_name_arabic"],
@@ -57,6 +86,11 @@ function setup_arabic_payment_titles(frm) {
 						const name = isParty ? message : message?.[nameField]?.trim();
 						if (!name) return;
 						titles.set(key, name);
+						if (isParty) {
+							const editor = grid.grid_rows_by_docname[row.name];
+							editor?.on_grid_fields_dict.party?.refresh();
+							editor?.grid_form?.fields_dict.party?.refresh();
+						}
 						grid.debounced_refresh();
 					}).catch(() => titles.delete(key));
 				}
@@ -68,6 +102,11 @@ function setup_arabic_payment_titles(frm) {
 			if (!frappe.model.can_read(doctype)) return label;
 			return frappe.form.formatters.Link(value, df, { ...options, label: title }, row);
 		});
+	}
+	// Apply the preloaded title before the grid's debounced redraw.
+	for (const row of grid.grid_rows || []) {
+		bindRow(row);
+		if (row.doc?.party_type === "Employee") row.refresh_field("party");
 	}
 }
 
@@ -145,6 +184,12 @@ function show_unreconcile_result(frm) {
 }
 
 frappe.ui.form.on("Accounting Payment Detail", {
+	form_render(frm, cdt, cdn) {
+		if (!frm.payment_titles) return;
+		const row = frm.fields_dict.custom_accounting_rows_copy.grid.grid_rows_by_docname[cdn];
+		bind_payment_party(frm, row?.grid_form?.fields_dict.party);
+	},
+
 	cost_center(frm, cdt, cdn) {
 		refresh_payment_row(frm, locals[cdt][cdn]);
 	},
