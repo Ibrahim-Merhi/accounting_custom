@@ -42,6 +42,7 @@ SECTIONS = [
 		("Employee Salary History", "Report"),
 	]),
 	("Accounting Setup", [
+		("Mode of Payment Assignment", "DocType"),
 		("Accounting User Guide", "DocType"),
 		("Company Exchange Rate", "DocType"),
 		("Institution", "DocType"),

@@ -165,10 +165,14 @@ override_doctype_class = {
 # Hook on document methods and events
 
 doc_events = {
+	"Accounting Currency Exchange": {"validate": "accounting_custom.payment_mode_access.validate_payment_modes",},
+	"Currency Exchange": {"validate": "accounting_custom.payment_mode_access.validate_payment_modes",},
 	"Accounting Payment Entry": {
+		"validate": "accounting_custom.payment_mode_access.validate_payment_modes",
 		"before_naming": "accounting_custom.naming.company_series.set_accounting_payment_entry_series",
 	},
 	"Accounting Receipt Entry": {
+		"validate": "accounting_custom.payment_mode_access.validate_payment_modes",
 		"before_naming": "accounting_custom.naming.company_series.set_accounting_receipt_entry_series",
 	},
 	"Account": {
@@ -182,9 +186,11 @@ doc_events = {
 		"validate": "accounting_custom.accounting.cost_center.set_arabic_cost_center_name",
 	},
 	"Donation Entry": {
+		"validate": "accounting_custom.payment_mode_access.validate_payment_modes",
 		"before_naming": "accounting_custom.naming.company_series.set_donation_entry_series",
 	},
 	"Multi Donation": {
+		"validate": "accounting_custom.payment_mode_access.validate_payment_modes",
 		"before_naming": "accounting_custom.naming.company_series.set_multi_donation_series",
 	},
 	"Journal Entry": {

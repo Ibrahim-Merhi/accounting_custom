@@ -9,3 +9,4 @@ accounting_custom.patches.v1_0.migrate_donation_payment_rows
 accounting_custom.patches.v1_0.backfill_donation_currency_totals
 accounting_custom.patches.v1_0.backfill_consolidated_payslip_components
 accounting_custom.patches.v1_0.backfill_consolidated_payslip_names_and_deductions
+accounting_custom.patches.v1_0.add_relief_order_am_review

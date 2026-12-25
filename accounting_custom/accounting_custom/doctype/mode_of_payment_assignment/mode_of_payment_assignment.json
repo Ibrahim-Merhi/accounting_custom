@@ -1,0 +1,89 @@
+{
+ "doctype": "DocType",
+ "name": "Mode of Payment Assignment",
+ "module": "Accounting Custom",
+ "engine": "InnoDB",
+ "field_order": [
+  "active_tab",
+  "user",
+  "full_name",
+  "date_column",
+  "date",
+  "modes_section",
+  "payment_modes",
+  "past_tab",
+  "past_payment_modes"
+ ],
+ "fields": [
+  {
+   "fieldname": "active_tab",
+   "label": "Mode of Payments",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Link",
+   "options": "User",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "full_name",
+   "label": "Full Name",
+   "fieldtype": "Data",
+   "fetch_from": "user.full_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "date_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "date",
+   "label": "Date",
+   "fieldtype": "Date",
+   "default": "Today",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "modes_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "payment_modes",
+   "label": "Assigned Modes of Payment",
+   "fieldtype": "Table",
+   "options": "Assigned Payment Mode",
+   "description": "An empty table blocks all modes of payment for this user."
+  },
+  {
+   "fieldname": "past_tab",
+   "label": "Past Mode of Payments",
+   "fieldtype": "Tab Break"
+  },
+  {
+   "fieldname": "past_payment_modes",
+   "label": "Past Mode of Payments",
+   "fieldtype": "Table",
+   "options": "Past Payment Mode",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1
+  }
+ ],
+ "autoname": "MOPA-.####",
+ "track_changes": 1
+}

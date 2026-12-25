@@ -1,0 +1,43 @@
+{
+ "autoname": "hash",
+ "doctype": "DocType",
+ "name": "Assigned Payment Mode",
+ "module": "Accounting Custom",
+ "engine": "InnoDB",
+ "field_order": [
+  "mode_of_payment",
+  "assigned_at",
+  "assigned_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "mode_of_payment",
+   "label": "Mode of Payment",
+   "fieldtype": "Link",
+   "options": "Mode of Payment",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "assigned_at",
+   "label": "Assigned At",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "assigned_by",
+   "label": "Assigned By",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 3
+  }
+ ],
+ "permissions": [],
+ "track_changes": 0,
+ "istable": 1,
+ "editable_grid": 1
+}
