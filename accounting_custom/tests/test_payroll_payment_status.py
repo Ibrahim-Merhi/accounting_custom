@@ -1,0 +1,29 @@
+from unittest import TestCase
+
+import frappe
+
+from accounting_custom.accounting.payroll_payment_status import summarize
+
+
+class TestSettlement(TestCase):
+	def setUp(self):
+		self.rows = [frappe._dict(company="C", source_payroll_entry="P", payroll_employee=e)
+			for e in ("A", "B")]
+		self.salaries = {("P", e): (100, None) for e in ("A", "B")}
+
+	def test_overpayment_does_not_cover_another_employee(self):
+		stats = summarize(self.rows, self.salaries, {("P", "A"): (200, False)}, {("P", "B")})["C"]
+		self.assertEqual((stats["unpaid"], stats["frozen"], stats["recovery"]), (1, 1, 1))
+
+	def test_partial_payment_with_draft_and_deferred_salary(self):
+		self.salaries["P", "B"] = (100, "Defer")
+		stats = summarize(self.rows, self.salaries, {("P", "A"): (99.99, True)}, set())["C"]
+		self.assertEqual((stats["unpaid"], stats["deferred"], stats["outstanding"]), (2, 1, 100.01))
+		self.assertTrue(stats["draft"])
+
+	def test_fully_paid_and_missing_slip(self):
+		payments = {key: (100, False) for key in self.salaries}
+		stats = summarize(self.rows, self.salaries, payments, set())["C"]
+		self.assertEqual((stats["paid"], stats["unpaid"], stats["missing"]), (2, 0, 0))
+		del self.salaries["P", "B"]
+		self.assertEqual(summarize(self.rows, self.salaries, payments, set())["C"]["missing"], 1)
