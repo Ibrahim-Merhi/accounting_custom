@@ -202,7 +202,147 @@ function payroll_step_status(step) {
 	return {label: __("Bank Entry Pending"), color: "blue", doctype: "Payroll Entry", name: entry.payroll_entry, action: __("Create Bank Entry")};
 }
 
+// Load with the form so Desk's cached global stylesheet cannot leave payroll controls unstyled.
+function ensure_payroll_styles() {
+	if (document.getElementById("mcpr-table-styles")) return;
+	const style = document.createElement("style");
+	style.id = "mcpr-table-styles";
+	style.textContent = `
+.mp-scroll {
+	overflow: auto;
+	border: 1px solid var(--border-color, #dce2e8);
+	border-radius: 10px;
+	scrollbar-width: thin;
+	scrollbar-color: var(--gray-400, #98a2b3) transparent;
+}
+.mcpr-table {
+	width: 100%;
+	border-spacing: 0;
+	border-collapse: separate;
+	font-size: 13px;
+	color: var(--text-color, #273443);
+	line-height: 1.4;
+}
+.mcpr-table :is(th,td) {
+	padding: 12px 9px;
+	text-align: start;
+	vertical-align: middle;
+	background: var(--card-bg, white);
+}
+.mcpr-table th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: var(--control-bg, #f4f6f8);
+	color: var(--text-muted, #526273);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.mcpr-table td { border-top: 1px solid var(--border-color, #e5e9ee); }
+.mcpr-table tr:hover td { background: var(--subtle-fg, #f8fafc); }
+.mcpr-table .mp-num {
+	text-align: right;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.mcpr-table td.mp-num { direction: ltr; }
+.mcpr-table .mp-emphasis { font-weight: 600; }
+.mcpr-table .mp-company { min-width: 190px; }
+.mcpr-table .mp-name { min-width: 225px; }
+.mcpr-table small,.mcpr-balances small {
+	display: block;
+	margin-top: 3px;
+	font-size: 11.5px;
+	color: var(--text-muted, #637184);
+}
+.mcpr-table a,.mcpr-table .mp-balance {
+	color: var(--blue-600,#1766ae);
+	white-space: nowrap;
+	font-weight: 500;
+}
+.mcpr-table .mp-balance {
+	background: transparent;
+	border: 0;
+	border-radius: 6px;
+	padding: 0;
+	font: inherit;
+	cursor: pointer;
+}
+.mcpr-table .mp-balance:hover,.mcpr-table a:hover { text-decoration: underline; }
+.mcpr-table .mp-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 9px;
+	border-radius: 6px;
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+.mp-badge::before { content:""; height:6px; width:6px; border-radius:50%; background:currentColor; }
+.mp-badge.mp-green { color:#106346; background:#def6ec; }
+.mp-badge.mp-orange { color:#954605; background:#fff0d9; }
+.mp-badge.mp-blue { color:#1d5594; background:#e2efff; }
+.mp-badge.mp-gray { color:#485566; background:#edf0f4; }
+.modal-dialog.mcpr-payment-dialog {
+	width: calc(100% - 32px);
+	max-width: 1420px;
+	margin: 12px auto;
+}
+.mcpr-payment-dialog .modal-footer { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.mcpr-payment-dialog .mp-selection { margin-inline-end:auto; font-variant-numeric:tabular-nums; font-size:14px; }
+.mcpr-payment-dialog .modal-body { overflow:visible; max-height:none; }
+.mcpr-balances .mp-scroll { max-height: clamp(155px, calc(100dvh - 365px), 60vh); }
+.mcpr-balances .mp-overview {
+	display:flex;
+	align-items:center;
+	flex-wrap:wrap;
+	gap:12px 30px;
+}
+.mp-overview > div:last-child:nth-child(3) { margin-inline-start:auto; text-align:end; }
+.mp-overview strong { display:inline-block; font-size:20px; font-variant-numeric:tabular-nums; }
+.mp-overview small { font-size:12px; margin:0 0 2px; }
+.mcpr-balances .mp-tools { margin:14px 0 10px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.mp-tools .mp-search { width: min(270px,100%); }
+.mp-tools .mp-count,.mp-empty,.mp-notice { font-size:12px; color:var(--text-muted,#526273); }
+.mp-tools .mp-clear { margin-inline-start:auto; }
+.mcpr-balances .mp-notice { margin-top:10px; line-height:1.5; }
+.mcpr-balances .mp-empty { padding:24px; text-align:center; }
+.mcpr-table .mp-check { width:34px; text-align:center; padding-inline-end:0; }
+.mcpr-table .mp-check input { margin:0; cursor:pointer; }
+.mcpr-table .mp-selected td { background:var(--blue-50,#f0f7ff); }
+.mcpr-table .mp-selected td:first-child { border-inline-start:3px solid var(--blue-500,#3589df); }
+.mcpr-table .mp-actions { display:flex; align-items:center; gap:6px; }
+.mcpr-table .mp-actions .btn { white-space:nowrap; padding:5px 9px; font-size:12px; }
+.mcpr-table .mp-name small { white-space:nowrap; }
+.mcpr-table .mp-name strong { overflow-wrap:anywhere; }
+.mcpr-balances tr[hidden] { display:none!important; }
+@media (max-width: 900px) {
+	.mcpr-table :is(td,th) { padding:9px 7px; }
+	.mcpr-balances .mp-overview { gap:8px 14px; }
+	.mcpr-balances .mp-overview strong { font-size:16px; }
+	.mp-overview > div:last-child:nth-child(3) { text-align:start; margin-inline-start:0; }
+	.mcpr-balances .mp-tools { gap:6px; }
+	.mp-tools .mp-search { width: min(190px,100%); }
+	.mcpr-balances .mp-scroll { max-height: clamp(130px, calc(100dvh - 440px), 52vh); }
+}
+
+.mcpr-summary :is(td,th) { padding-inline:7px; }
+.mcpr-summary .btn.mp-balance { margin:0; min-height:0; height:auto; padding:0; }
+.mcpr-summary .mp-links { font-size:12px; direction:ltr; }
+.mcpr-summary .mp-links small { font-size:inherit; }
+.mcpr-summary .mp-company strong { font-weight:600; }
+.mcpr-summary .mp-company span { font-size:11px; margin-inline-start:6px; color:var(--text-muted); }
+.mcpr-summary .mp-num .mp-balance { font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+.mcpr-summary .mp-badge { border-radius:var(--border-radius-full,99px); }
+.mcpr-summary .mp-company small { max-width:270px; }
+`;
+	document.head.appendChild(style);
+}
+
 async function render_company_summary(frm) {
+	ensure_payroll_styles();
 	const submitted = frm.doc.docstatus === 1;
 	frm.toggle_display("company_summary_html", submitted);
 	frm.toggle_display("companies", !submitted);
@@ -225,7 +365,7 @@ async function render_company_summary(frm) {
 			if (!items.length) return "";
 			const name = items[0].name;
 			if (items.length === 1) return frappe.utils.get_form_link(doctype, name, true, escape(name));
-			return `<button type="button" class="mp-balance" data-group="${index}" data-kind="${key}">${escape(name)} (+${items.length-1}) ▾</button>`;
+			return `<button type="button" class="btn btn-link mp-balance" data-group="${index}" data-kind="${key}">${escape(name)} (+${items.length-1}) ▾</button>`;
 		}
 		const status = payroll_step_status(step);
 		const verified = step.settlement && !step.settlement.missing;
@@ -235,21 +375,21 @@ async function render_company_summary(frm) {
 		const amount = balance == null || (step.settlement.missing && !balance)
 			? "—" : format_currency(balance, item?.currency, 2);
 		const unpaid = balance > 0
-			? `<button class="mp-balance" type="button" data-unpaid="${index}" title="${escape(__("Remaining Unpaid Amount"))}">${amount}</button>` : amount;
+			? `<button class="btn btn-link mp-balance" type="button" data-unpaid="${index}" title="${escape(__("Remaining Unpaid Amount"))}">${amount}</button>` : amount;
 		const [label, ...details] = status.label.split(" · ");
 		return `<tr>
-			<td class="mp-company"><strong>${escape(step.company)}</strong><small>${escape(item?.account)}</small></td>
-			<td>${escape(item?.currency)}</td><td class="mp-num">${item?.employees.size || 0}</td>
+			<td class="mp-company"><strong>${escape(step.company)}</strong><span>${escape(item?.currency)}</span><small class="d-block">${escape(item?.account)}</small></td>
+			<td class="mp-num">${item?.employees.size || 0}</td>
 			<td class="mp-num">${format_currency(gross || 0, item?.currency, 2)}</td>
 			<td class="mp-num mp-emphasis">${net}</td><td class="mp-num">${unpaid}</td>
-			<td>${entryLink("payroll","Payroll Entry")}<small>${entryLink("banks","Journal Entry")}</small></td>
+			<td class="mp-links">${entryLink("payroll","Payroll Entry")}<small class="d-block">${entryLink("banks","Journal Entry")}</small></td>
 			<td><span class="mp-badge mp-${status.color}">${escape(label)}</span>
 				${details.length ? `<small>${escape(details.join(" · "))}</small>` : ""}</td></tr>`;
 	}).join("");
-	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="mp-scroll"><table class="mcpr-table">
-		<thead><tr><th scope="col">${__("Company")} · ${__("Payroll Payable Account")}</th><th scope="col">${__("Currency")}</th>
-		${["Employees","Gross Salary","Net Salary","Remaining Unpaid Amount"].map(label => `<th scope="col" class="mp-num">${__(label)}</th>`).join("")}
-		<th scope="col">${__("Payroll Entry")}<br>${__("Bank Entry")}</th><th scope="col">${__("Status")}</th></tr></thead>
+	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="mp-scroll table-responsive"><table class="mcpr-table mcpr-summary">
+		<thead><tr><th scope="col">${__("Company")}</th>
+		${["Employees","Gross Salary","Net Salary","Unpaid"].map(label => `<th scope="col" class="mp-num">${__(label)}</th>`).join("")}
+		<th scope="col">${__("Linked Entry")}</th><th scope="col">${__("Status")}</th></tr></thead>
 		<tbody>${rows}</tbody></table></div>`);
 	frm.fields_dict.company_summary_html.$wrapper.off("click.entries").on("click.entries", "[data-group]", event => {
 		const {group, kind} = event.currentTarget.dataset;
