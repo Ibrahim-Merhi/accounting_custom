@@ -79,8 +79,23 @@ async function show_payroll_net(frm) {
 	if (frm.doc !== journal || !result) return;
 	anchor.siblings(".payroll-net-salary").remove();
 	const block = $("<div>", {class: "payroll-net-salary form-group"}).insertAfter(anchor);
-	$("<label>", {class: "control-label", text: __("Net Salary")}).appendTo(block);
-	$("<div>", {class: "control-value like-disabled-input", text: format_currency(result.net, result.currency, 2)}).appendTo(block);
+	$("<label>", {class: "control-label", text: __("Payroll Summary")}).appendTo(block);
+	const panel = $("<div>", {class: "border rounded p-3"}).appendTo(block);
+	function line(label, amount, style = "") {
+		if (amount == null) return;
+		const row = $("<div>", {class: "d-flex justify-content-between py-1 " + style}).appendTo(panel);
+		$("<span>", {text: label}).appendTo(row);
+		$("<span>", {dir: "ltr", text: format_currency(amount, result.currency, 2)}).appendTo(row);
+	}
+	line(__("Gross Salary"), result.gross);
+	line(__("Other Deductions"), result.other_deductions);
+	line(__("Employee Advances Recovered"), result.advances);
+	line(__("Net Salary"), result.net, "border-top font-weight-bold");
+	line(__("Salaries Payable in This Journal"), result.posted_payable,
+		result.posted_payable === result.net ? "text-success" : "text-warning");
+	if (result.posted_payable != null && result.posted_payable !== result.net) {
+		$("<small>", {text: __("Salary slips differ from this journal. Check payroll revisions.")}).appendTo(panel);
+	}
 }
 
 function add_payroll_journal_actions(frm) {

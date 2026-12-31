@@ -37,3 +37,9 @@ class TestSettlement(TestCase):
 		self.assertEqual((row["payroll_employee"], row["drafts"], row["state"]), ("B", ["JV2"], "Frozen"))
 		self.assertEqual(row["balance"], 60)
 		self.assertEqual(stats["outstanding"], row["balance"])
+
+	def test_net_salary_is_independent_of_bank_payments(self):
+		gross = {("P", "A"): 35000, ("P", "B"): 420}
+		salaries = {("P", "A"): (34900, None), ("P", "B"): (400, None)}
+		stats = summarize(self.rows, salaries, {("P", "A"): (26510, False)}, set(), gross=gross)["C"]
+		self.assertEqual((stats["gross"], stats["net"], stats["outstanding"]), (35420, 35300, 8790))

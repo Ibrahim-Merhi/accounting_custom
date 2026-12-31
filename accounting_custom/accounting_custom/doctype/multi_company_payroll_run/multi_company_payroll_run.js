@@ -217,14 +217,17 @@ async function render_company_summary(frm) {
 		const item = summaries.get(step.company);
 		const history = step.prior_entries.length ? `<div class="text-muted small mt-1">${step.prior_entries.length} ${__("earlier payment release(s) kept in history")}</div>` : "";
 		const status = payroll_step_status(step);
+		const verified = step.settlement && !step.settlement.missing;
+		const gross = verified ? step.settlement.gross : item?.gross;
+		const net = verified ? format_currency(step.settlement.net, item?.currency, 2) : "—";
 		const balance = step.settlement?.outstanding;
 		const amount = balance == null || (step.settlement.missing && !balance)
 			? "—" : format_currency(balance, item?.currency, 2);
 		const unpaid = balance > 0
 			? `<button class="btn btn-link p-0 font-weight-bold" type="button" data-unpaid="${index}">${amount}</button>` : amount;
-		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(item?.gross || 0, item?.currency, 2)}</td><td class="text-right">${unpaid}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color} text-wrap h-auto">${escape(status.label)}</span></td></tr>`;
+		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(gross || 0, item?.currency, 2)}</td><td class="text-right"><strong>${net}</strong></td><td class="text-right">${unpaid}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color} text-wrap h-auto">${escape(status.label)}</span></td></tr>`;
 	}).join("");
-	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th class="text-right">${__("Remaining Unpaid Amount")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th class="text-right">${__("Net Salary")}</th><th class="text-right">${__("Remaining Unpaid Amount")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
 	frm.fields_dict.company_summary_html.$wrapper.off("click.unpaid").on("click.unpaid", "[data-unpaid]", event => {
 		const company = steps[Number(event.currentTarget.dataset.unpaid)].company;
 		return show_unpaid_employees(frm, company, summaries.get(company)?.currency);

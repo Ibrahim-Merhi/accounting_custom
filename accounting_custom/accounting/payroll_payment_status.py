@@ -5,9 +5,9 @@ import frappe
 from frappe.utils import flt
 
 
-def summarize(employees, salaries, payments, holds, drafts=None, reserved=None):
+def summarize(employees, salaries, payments, holds, drafts=None, reserved=None, gross=None):
 	result = defaultdict(lambda: dict(unpaid=0, frozen=0, deferred=0, recovery=0,
-		missing=0, paid=0, outstanding=0, draft=False, details=[]))
+		missing=0, paid=0, outstanding=0, net=0, gross=0, draft=False, details=[]))
 	seen = set()
 	for row in employees:
 		key = (row.source_payroll_entry, row.payroll_employee)
@@ -20,6 +20,9 @@ def summarize(employees, salaries, payments, holds, drafts=None, reserved=None):
 			continue
 		seen.add(key)
 		net, instruction = salaries[key]
+		stats["net"] = flt(stats["net"] + net, 2)
+		if gross is not None:
+			stats["gross"] = flt(stats["gross"] + gross[key], 2)
 		paid, draft = payments.get(key, (0, False))
 		stats["draft"] |= bool(draft)
 		balance = flt(net - paid, 2)
@@ -65,14 +68,17 @@ def company_status(payroll_run: str):
 	if not entries:
 		return {}
 	filters = {"payroll_entry": ["in", entries], "docstatus": 1}
-	salaries = {(s.payroll_entry, s.employee): (s.net_pay, None)
-		for s in frappe.get_all("Salary Slip", filters=filters, fields=["payroll_entry", "employee", "net_pay"])}
+	slips = frappe.get_all("Salary Slip", filters=filters,
+		fields=["payroll_entry", "employee", "net_pay", "gross_pay"])
+	salaries = {(s.payroll_entry, s.employee): (s.net_pay, None) for s in slips}
+	gross = {(s.payroll_entry, s.employee): s.gross_pay for s in slips}
 	# Include older revisions that predate in-place salary slip synchronization.
 	for r in frappe.get_all("Payroll Run Revision", filters=filters,
-			fields=["payroll_entry", "payroll_employee", "net_salary", "instruction"], order_by="creation asc"):
+			fields=["payroll_entry", "payroll_employee", "net_salary", "revised_gross", "instruction"], order_by="creation asc"):
 		key = (r.payroll_entry, r.payroll_employee)
 		if key in salaries:
 			salaries[key] = (r.net_salary, r.instruction)
+			gross[key] = r.revised_gross
 	reserved = defaultdict(float)
 	for h in frappe.get_all("Multi Company Payroll Freeze",
 		filters={**filters, "released_at": ["is", "not set"]}, fields=["payroll_entry", "payroll_employee", "amount"]):
@@ -102,7 +108,7 @@ def company_status(payroll_run: str):
 			if name in visible:
 				links.append(name)
 	result = summarize(run.employees, salaries,
-		{key: (flt(paid[key], 2), key in drafts) for key in paid.keys() | drafts.keys()}, set(reserved), drafts, reserved)
+		{key: (flt(paid[key], 2), key in drafts) for key in paid.keys() | drafts.keys()}, set(reserved), drafts, reserved, gross)
 	for company, stats in result.items():
 		stats["payment_account"] = frappe.db.get_value("Company", company, "custom_default_payroll_payment_account")
 	return result
