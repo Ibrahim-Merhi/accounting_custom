@@ -429,6 +429,17 @@ async function record_payroll_payment(frm, company, account, list, parts, dialog
 	show_payment_payslips(frm, journals);
 }
 
+function payslip_layout_control(container, initial) {
+	const label = $("<label>", {class:"d-flex align-items-center mb-0 mr-3"}).appendTo(container);
+	$("<strong>", {class:"mx-2", text:__("Payslips per A4 page")}).appendTo(label);
+	const layout = $("<select>", {class:"form-control w-auto"}).appendTo(label);
+	for (const n of [1, 4, 6]) $("<option>", {value:n, text:n}).appendTo(layout);
+	const saved = initial || localStorage.getItem("accounting_payslips_per_a4");
+	layout.val(["1","4","6"].includes(saved) ? saved : "1");
+	layout.on("change", () => localStorage.setItem("accounting_payslips_per_a4", layout.val()));
+	return layout;
+}
+
 async function select_payslips(frm) {
 	const slips = await frappe.xcall("accounting_custom.accounting.payroll_receipt.payment_choices", {
 		payroll_run:frm.doc.name,
@@ -440,7 +451,7 @@ async function select_payslips(frm) {
 		primary_action_label:__("Preview"),
 		primary_action() {
 			const ids = checks.filter(":checked").get().map(el => [slips[el.value].employee, slips[el.value].journal]);
-			if (ids.length) show_payment_payslips(frm, [], ids);
+			if (ids.length) show_payment_payslips(frm, [], ids, layout.val());
 		},
 	});
 	const esc = frappe.utils.escape_html;
@@ -459,6 +470,7 @@ async function select_payslips(frm) {
 		<td class="mp-num">${esc(format_currency(s.amount,s.currency,2))}</td>
 		<td class="mp-num">${esc(format_currency(s.balance,s.currency,2))}</td></tr>`).join("")}
 		</tbody></table></div></div>`);
+	const layout = payslip_layout_control(root.find(".mp-tools"));
 	const checks = root.find("tbody :checkbox");
 	const visible = () => checks.filter((_,el) => !el.closest("tr").hidden);
 	function update() {
@@ -486,7 +498,7 @@ async function select_payslips(frm) {
 	update();
 }
 
-function show_payment_payslips(frm, journals, selection = []) {
+function show_payment_payslips(frm, journals, selection = [], initialLayout) {
 	const preview = new frappe.ui.Dialog({
 		title: selection.length ? __("Print Payslips") : __("Payment Recorded") + " · " + __("Print Payslips"),
 		size: "extra-large",
@@ -496,11 +508,7 @@ function show_payment_payslips(frm, journals, selection = []) {
 	});
 	const root = preview.fields_dict.receipts.$wrapper;
 	const bar = $("<div>", {class:"d-flex align-items-center flex-wrap mb-2"}).appendTo(root);
-	const layout = $("<select>", {class:"form-control w-auto mr-3", "aria-label":__("Print Format")}).appendTo(bar);
-	for (const n of [1, 4, 6]) {
-		$("<option>", {value:n, text:__(n + " per A4")}).appendTo(layout);
-	}
-	layout.val(localStorage.getItem("accounting_payslips_per_a4") || "1");
+	const layout = payslip_layout_control(bar, initialLayout);
 	for (const name of journals) {
 		$("<a>", {class:"mr-3", href:frappe.utils.get_form_link("Journal Entry", name), text:name, target:"_blank"}).appendTo(bar);
 	}
@@ -521,10 +529,7 @@ function show_payment_payslips(frm, journals, selection = []) {
 			__("Payment history exceeds the available space. Choose fewer payslips per A4.")).toggle(overflow || incomplete);
 		preview.get_primary_btn().prop("disabled", !cards.length || overflow || incomplete);
 	});
-	layout.on("change", () => {
-		localStorage.setItem("accounting_payslips_per_a4", layout.val());
-		render();
-	});
+	layout.on("change", render);
 	preview.show();
 	render();
 }
