@@ -13,6 +13,13 @@ class TestSettlementSelection(TestCase):
 		self.stats = dict(details=[self.row, dict(self.row, payroll_employee="B")])
 		self.request = dict(self.row, amount=42)
 
+	def test_independent_partial_payments(self):
+		requests = [dict(self.request, payroll_employee=employee, parts=[dict(account=account, amount=amount)])
+			for employee, account, amount in [("A", "Basic", "20"), ("B", "Transport", "10")]]
+		rows = _selection(self.stats, requests)["PE"]
+		self.assertEqual([(r.payroll_employee, r.parts[0]["account"], r.parts[0]["amount"]) for r in rows],
+			[("A", "Basic", "20"), ("B", "Transport", "10")])
+
 	def test_subset_uses_server_values(self):
 		groups = _selection(self.stats, [dict(self.request, payable=999)])
 		self.assertEqual([(r.payroll_employee, r.payable) for r in groups["PE"]], [("A", 42)])

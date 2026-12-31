@@ -11,6 +11,17 @@ def _selected():
 
 def payslip_recipients(doc):
 	selected = _selected()
+	selection = frappe.form_dict.get("payslip_employees")
+	if selection is not None:
+		doc.check_permission("read")
+		employees = frappe.parse_json(selection)
+		if selected or not isinstance(employees, list) or not employees or not all(isinstance(e, str) for e in employees):
+			frappe.throw(_("Invalid payslip selection."))
+		ids = set(employees)
+		rows = [r for r in doc.employees if r.employee in ids and r.status != "Remove"]
+		if {r.employee for r in rows} != ids:
+			frappe.throw(_("Invalid payslip selection."))
+		return rows
 	if not selected:
 		return doc.employees
 	doc.check_permission("read")

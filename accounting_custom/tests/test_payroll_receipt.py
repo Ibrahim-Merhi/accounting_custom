@@ -1,8 +1,9 @@
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
 import frappe
 
-from accounting_custom.accounting.payroll_receipt import _receipt
+from accounting_custom.accounting.payroll_receipt import _receipt, payslip_recipients
 from accounting_custom.setup.print_formats import _individual_payslip_html
 
 
@@ -36,3 +37,14 @@ class TestPaymentReceipt(TestCase):
 	def test_unrelated_payment_rejected(self):
 		with self.assertRaises(frappe.ValidationError):
 			_receipt(self.rows, 650, {"other"})
+
+	def test_selected_consolidated_payslips(self):
+		doc = Mock(employees=[frappe._dict(employee=e, status=status) for e, status in
+			[("A", "Paid"), ("A", "Paid"), ("B", "Paid"), ("C", "Remove")]])
+		with patch.object(frappe, "form_dict", frappe._dict(payslip_employees='["A"]')):
+			self.assertEqual(payslip_recipients(doc), doc.employees[:2])
+			doc.check_permission.assert_called_once_with("read")
+			for invalid in ['["C"]', '["A","foreign"]', '[]']:
+				frappe.form_dict.payslip_employees = invalid
+				with self.assertRaises(frappe.ValidationError):
+					payslip_recipients(doc)
