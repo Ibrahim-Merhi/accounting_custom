@@ -231,6 +231,96 @@ async function render_company_summary(frm) {
 	});
 }
 
+async function record_payroll_payment(frm, company, account, list, parts, dialog) {
+	const journals = await frappe.xcall("accounting_custom.accounting.payroll_settlement.pay_selected", {
+		payroll_run: frm.doc.name, company, account,
+		selected: list.map(r => ({payroll_employee:r.payroll_employee, payroll_entry:r.payroll_entry, amount:r.payable, state:r.state, parts})),
+	});
+	dialog.hide();
+	await frm.reload_doc();
+	frappe.msgprint({title:__("Payment Recorded"), indicator:"green",
+		message:journals.map(name => frappe.utils.get_form_link("Journal Entry", name, true)).join("<br>")});
+}
+
+async function open_partial_payment(frm, row, currency, paymentAccount, submit) {
+	const esc = value => frappe.utils.escape_html(String(value ?? ""));
+	const money = value => format_currency(value, currency, 2);
+	const sources = await frappe.xcall("accounting_custom.accounting.payroll_partial.load_sources", {
+		payroll_run:frm.doc.name, payroll_entry:row.payroll_entry, employee:row.payroll_employee,
+	});
+	if (!sources.length) return frappe.msgprint(__("No matching salary allocation found."));
+	const centerTotals = new Map();
+	for (const source of sources) {
+		centerTotals.set(source.center, (centerTotals.get(source.center) || 0) + Math.round(source.available * 100));
+	}
+	const shared = sources.some(s => centerTotals.get(s.center) > Math.round(s.center_limit * 100));
+	const dialog = new frappe.ui.Dialog({
+		title: __("Revise Payroll") + " · " + __("Pay Partially"), size:"extra-large",
+		fields:[{fieldtype:"HTML", fieldname:"split"}],
+		primary_action_label: __("Record Partial Payment"),
+		async primary_action() {
+			const parts = update();
+			if (!parts || busy) return;
+			busy = true;
+			dialog.get_primary_btn().prop("disabled", true);
+			try {
+				await submit(parts);
+				dialog.hide();
+			} finally {
+				busy = false;
+				update();
+			}
+		},
+	});
+	let busy = false;
+	const root = dialog.fields_dict.split.$wrapper;
+	root.html(`<div class="mb-3"><strong>${esc(row.employee_name)} · ${esc(row.employee)}</strong>
+		<div class="text-muted">${esc(paymentAccount)} · ${esc(frappe.datetime.get_today())}</div></div>
+		<p>${__("Select salary accounts and enter the amounts already paid. This submits a Bank Entry without changing salary or deductions.")}</p>
+		${shared ? `<p class="text-muted">${__("Some components share a remaining cost center balance. Their individual limits cannot be added together.")}</p>` : ""}
+		<div style="max-height:45vh;overflow:auto"><table class="table table-bordered">
+		<thead class="bg-light" style="position:sticky;top:0"><tr>
+		<th><input type="checkbox" class="all" aria-label="${__("Select All")}"></th>
+		${["Salary Component","Source Account","Cost Center","Available","Pay This Time"].map(k=>`<th>${esc(__(k))}</th>`).join("")}
+		</tr></thead><tbody>${sources.map((s,i)=>`<tr data-index="${i}">
+		<td><input type="checkbox" aria-label="${esc(s.component)}"></td><td>${esc(s.component)}</td>
+		<td>${esc(s.account)}</td><td>${esc(s.center)}</td><td class="text-right">${esc(money(s.available))}</td>
+		<td><input type="number" step="0.01" min="0.01" max="${s.available}" value="${s.available.toFixed(2)}"
+			aria-label="${esc(s.component)} · ${esc(s.account)}" class="form-control text-right" style="min-width:115px"></td>
+		</tr>`).join("")}</tbody></table></div>
+		<div class="summary bg-light rounded p-3 mt-2"></div><div class="error text-danger mt-2" role="alert"></div>`);
+	const checks = root.find("tbody :checkbox");
+	const cents = value => Math.round(Number(value) * 100);
+	function update() {
+		const parts = [], centers = new Map();
+		let total = 0, error = "";
+		checks.filter(":checked").each((_, box) => {
+			const tr = $(box).closest("tr");
+			const source = sources[Number(tr.attr("data-index"))];
+			const input = tr.find("input[type=number]")[0];
+			const value = cents(input.value);
+			if (!input.validity.valid || !value || value > cents(source.available)) error = __("Check the selected salary accounts and amounts.");
+			const used = (centers.get(source.center) || 0) + value;
+			centers.set(source.center, used);
+			if (used > cents(source.center_limit)) error = __("Selected amounts exceed the unpaid cost center balance.") + " " + source.center + " · " + money(source.center_limit);
+			parts.push({component:source.component, account:source.account, center:source.center, amount:input.value});
+			total += value;
+		});
+		root.find(".all").prop("checked", parts.length === checks.length).prop("indeterminate", !!parts.length && parts.length < checks.length);
+		if (!error && total >= cents(row.payable)) error = __("Enter less than the payable balance or use Pay Now.");
+		root.find(".summary").text([__("Payable Now")+" "+money(row.payable), __("Payment")+" "+money(total/100),
+			__("Remaining Unpaid Amount")+" "+money((cents(row.balance)-total)/100)].join("   ·   "));
+		root.find(".error").text(error);
+		dialog.get_primary_btn().prop("disabled", busy || !!error || !parts.length);
+		return !error && parts.length ? parts : null;
+	}
+	root.on("change",".all", e => {checks.prop("checked",e.target.checked); update();});
+	checks.on("change",update);
+	root.on("input","input[type=number]", e => {$(e.target).closest("tr").find(":checkbox").prop("checked",true); update();});
+	dialog.show();
+	update();
+}
+
 async function show_unpaid_employees(frm, company, currency) {
 	const esc = value => frappe.utils.escape_html(String(value ?? ""));
 	const money = value => esc(format_currency(value, currency, 2));
@@ -259,6 +349,7 @@ async function show_unpaid_employees(frm, company, currency) {
 			actions.push(`<button type="button" class="btn btn-xs btn-default" data-release="${index}">${__("Release")}</button>`);
 		}
 		if (eligible) actions.push(`<button type="button" class="btn btn-xs btn-primary" data-pay="${index}">${__("Pay Now")}</button>`);
+		if (eligible) actions.push(`<button type="button" class="btn btn-xs btn-default mt-1" data-partial="${index}">${__("Pay Partially")}</button>`);
 		return `<tr><td>${eligible ? `<input type="checkbox" data-person="${index}" aria-label="${esc(row.employee)}">` : ""}</td>
 			<td>${esc(row.employee_name)}<br><small>${esc(row.employee)}</small></td>
 			<td>${link("Payroll Entry", row.payroll_entry)}</td>
@@ -288,20 +379,13 @@ async function show_unpaid_employees(frm, company, currency) {
 		wrapper.find(".selection").text(__("Selected") + " · " + list.length + " · " + format_currency(list.reduce((v,r) => v + r.payable, 0), currency, 2));
 		dialog.get_primary_btn().prop("disabled", busy || !list.length);
 	}
-	async function pay(list) {
+	async function pay(list, parts) {
 		if (!list.length || busy) return;
 		busy = true;
 		update();
 		wrapper.find("input,button").prop("disabled", true);
 		try {
-			const journals = await frappe.xcall("accounting_custom.accounting.payroll_settlement.pay_selected", {
-				payroll_run: frm.doc.name, company, account,
-				selected: list.map(r => ({payroll_employee:r.payroll_employee, payroll_entry:r.payroll_entry, amount:r.payable, state:r.state})),
-			});
-			dialog.hide();
-			await frm.reload_doc();
-			frappe.msgprint({title:__("Payment Recorded"), indicator:"green",
-				message:journals.map(name => link("Journal Entry", name)).join("<br>")});
+			await record_payroll_payment(frm, company, account, list, parts, dialog);
 		} finally {
 			busy = false;
 			wrapper.find("input,button").prop("disabled", false);
@@ -312,6 +396,10 @@ async function show_unpaid_employees(frm, company, currency) {
 	boxes.on("change", update);
 	wrapper.on("click", "a", () => dialog.hide());
 	wrapper.on("click", "[data-pay]", e => pay([rows[Number(e.currentTarget.dataset.pay)]]));
+	wrapper.on("click", "[data-partial]", e => {
+		const row = rows[Number(e.currentTarget.dataset.partial)];
+		return open_partial_payment(frm, row, currency, account, parts => pay([row], parts));
+	});
 	wrapper.on("click", "[data-release]", e => {
 		dialog.hide();
 		return fetch_frozen_salaries(frm, rows[Number(e.currentTarget.dataset.release)].payroll_employee);
@@ -629,6 +717,22 @@ function open_single_payroll_revision(frm) {
 					default: data.payment_account, get_query: () => ({filters: {company: data.company, account_type: ["in", ["Bank","Cash"]], is_group: 0, disabled: 0}})},
 				{fieldname: "reason", fieldtype: "Small Text", label: __("Revision Reason"), reqd: 1},
 			],
+			...(!data.added && frappe.model.can_submit("Journal Entry") && data.previous_gross - data.previous_deductions > data.paid ? {
+				secondary_action_label: __("Pay Partially"),
+				async secondary_action() {
+					if (flt(dialog.get_value("gross")) !== data.previous_gross ||
+						flt(dialog.get_value("deductions")) !== data.previous_deductions || dialog.get_value("instruction")) {
+						return frappe.msgprint(__("Apply salary changes before recording a partial payment."));
+					}
+					const status = await frappe.xcall("accounting_custom.accounting.payroll_payment_status.company_status",
+						{payroll_run:frm.doc.name});
+					const stats = status[data.company];
+					const row = stats?.details.find(r => r.payroll_employee === data.payroll_employee && r.payroll_entry === data.payroll_entry);
+					if (!row?.payable || !stats.payment_account) return frappe.msgprint(__("Check the available salary and payroll payment account."));
+					return open_partial_payment(frm, row, data.currency, stats.payment_account,
+						parts => record_payroll_payment(frm, data.company, stats.payment_account, [row], parts, dialog));
+				},
+			} : {}),
 			primary_action_label: __("Preview Financial Differences"),
 			async primary_action(values) {
 				const changes = {...values, employee: data.employee, company: data.company};

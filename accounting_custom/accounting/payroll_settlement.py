@@ -7,6 +7,7 @@ from frappe.utils import getdate, today
 
 from accounting_custom.accounting import payroll_revision as rev
 from accounting_custom.accounting.payroll_payment_status import company_status
+from accounting_custom.accounting.payroll_partial import available_sources, validate_parts
 from accounting_custom.accounting.salary_freeze import active
 
 
@@ -21,7 +22,12 @@ def _selection(stats, selected):
 		if (not row or row["payable"] <= 0 or rev.money(item.get("amount")) != rev.money(row["payable"])
 				or item.get("state") != row["state"]):
 			frappe.throw(_("Payment selection changed. Reopen the unpaid balances."))
-		groups[key[0]].append(frappe._dict(row))
+		data = frappe._dict(row)
+		if "parts" in item:
+			if not item["parts"]:
+				frappe.throw(_("Select at least one salary account."))
+			data.parts = item["parts"]
+		groups[key[0]].append(data)
 	return groups
 
 
@@ -75,6 +81,14 @@ def _pay_entry(run, entry, rows, account):
 		remaining = rev.money(row.payable)
 		if sum(balances.values()) != rev.money(row.balance):
 			frappe.throw(_("Payroll payable does not reconcile to the unpaid balance."))
+		if row.parts:
+			lines, payment = validate_parts(available_sources(run, entry, employee), row.parts, remaining)
+			for center, part, remark in lines:
+				line = rev._line(journal, entry.payroll_payable_account, center, part, entry, employee)
+				line.user_remark = remark
+				credits[center] += part
+			row.payable = float(payment)
+			remaining = 0
 		for center, balance in balances.items():
 			part = min(remaining, balance - holds[employee, center])
 			if part > 0:
@@ -84,10 +98,15 @@ def _pay_entry(run, entry, rows, account):
 		if remaining:
 			frappe.throw(_("Payment would exceed the available salary."))
 		person.source_payroll_entry = entry.name
-		person.previously_paid = row.paid + row.payable
+		person.previously_paid = float(rev.money(row.paid) + rev.money(row.payable))
 		person.deferred_amount = 0
 		person.status = "Frozen" if row.payable < row.balance else "Paid"
-		if person.status == "Paid":
+		if row.parts:
+			person.status = "Partially Paid"
+			person.pay_this_run = person.previously_paid
+			person.deferred_amount = float(rev.money(row.balance) - rev.money(row.payable)
+				- sum(value for (emp, _center), value in holds.items() if emp == employee))
+		elif person.status == "Paid":
 			person.pay_this_run = row.net
 	for center, amount in credits.items():
 		rev._line(journal, account, center, -amount)

@@ -36,3 +36,11 @@ Open **Remaining Unpaid Amount** in the company summary. Check the displayed com
 Selected deferred salaries are released immediately. Frozen amounts stay excluded until released. A shared draft retains the unselected employees. A funding mismatch or stale balance stops the request. Payment requires payroll revision access and Journal Entry permissions.
 
 Both revision forms narrow the allocation choices to the employee’s recorded deduction and component hold sources. Employees without those sources retain their available salary allocations.
+
+## Partial salary payments
+
+Use **Remaining Unpaid Amount → Pay Partially** or **Revise Payroll → Single / Add Employee → Pay Partially**. Select the earning components, expense accounts and cost centers covered by the payment. Editing the prefilled amount also selects the row. For a Basic Salary balance of 400, entering 300 leaves 100 for that component. Use **Pay Now** to settle the entire payable balance.
+
+**Record Partial Payment** submits a Bank Entry for the amounts already paid from the displayed company funding account. It posts against payroll payable and leaves salary earnings, deductions and accruals unchanged. Each selected debit identifies the component and source account in its row remark. An outstanding remainder stays available for a later payment. Frozen amounts still require release.
+
+Older payments without component details reduce the shared cost center balance. Where that history cannot identify which component was paid, the displayed amounts are individual limits subject to the shared balance. The popup and server enforce that balance.
