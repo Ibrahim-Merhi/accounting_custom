@@ -710,8 +710,15 @@ PAYSLIP_CARD = r"""
  <div class="ps-body"><div class="ps-columns">
   <div class="ps-box"><div class="ps-box-title">الراتب والإضافات / Earnings</div><div class="ps-row"><span>الراتب الأساسي</span><b>{{ "{:,.0f}".format(slip.basic_salary or 0) }}</b></div><div class="ps-row"><span>بدل المواصلات</span><b>{{ "{:,.0f}".format(slip.transportation or 0) }}</b></div><div class="ps-row"><span>الإعانة العائلية</span><b>{{ "{:,.0f}".format(slip.family_allowance or 0) }}</b></div>{% if slip.other_earnings %}<div class="ps-row"><span>إضافات أخرى</span><b>{{ "{:,.0f}".format(slip.other_earnings) }}</b></div>{% endif %}<div class="ps-row ps-total"><span>الإجمالي</span><b>{{ "{:,.0f}".format(slip.gross_pay or 0) }} {{ slip.currency }}</b></div></div>
   <div class="ps-box"><div class="ps-box-title">الخصومات / Deductions</div><div class="ps-row"><span>الضرائب</span><b>{{ "{:,.0f}".format(slip.tax_deduction or 0) }}</b></div><div class="ps-row"><span>سلفة على الراتب</span><b>{{ "{:,.0f}".format(slip.advance_deduction or 0) }}</b></div><div class="ps-row"><span>خصومات أخرى</span><b>{{ "{:,.0f}".format(slip.other_deduction or 0) }}</b></div><div class="ps-row ps-total"><span>إجمالي الخصومات</span><b>{{ "{:,.0f}".format(slip.total_deduction or 0) }} {{ slip.currency }}</b></div></div>
- </div>{% if slip.deduction_reasons %}<div class="ps-reasons"><b>أسباب الخصومات / Deduction Reasons:</b><br>{{ slip.deduction_reasons }}</div>{% endif %}<div class="ps-net"><span>صافي المبلغ المدفوع / Net Pay</span><span>{{ "{:,.0f}".format(slip.net_pay or 0) }} {{ slip.currency }}</span></div>
- <div class="ps-declaration">بإمضائي على هذه الوثيقة، أقرّ باستلام راتبي عن الشهر المذكور أعلاه بقيمة صافي المبلغ المبين.</div><div class="ps-sign"><div>توقيع الموظف</div><div>التاريخ</div></div></div>
+ </div>{% if slip.deduction_reasons %}<div class="ps-reasons"><b>أسباب الخصومات / Deduction Reasons:</b><br>{{ slip.deduction_reasons }}</div>{% endif %}{% set freeze = payslip_freezes(slip) %}
+ {% if freeze %}
+ <div class="ps-reasons"><b>تجميد الراتب / Salary Freeze</b>
+ {% for hold in freeze.lines %}<div>{{ hold.company | e }} · {{ hold.source_component | e }} · {{ "{:,.2f}".format(hold.amount) }} {{ slip.currency }} · {{ hold.note | e }}{% if hold.released_at %} · تم رفع التجميد{% endif %}</div>{% endfor %}
+ <div>صافي الراتب {{ "{:,.2f}".format(slip.net_pay) }} · المجمّد {{ "{:,.2f}".format(freeze.total) }} · المتاح للصرف {{ "{:,.2f}".format([0, slip.net_pay - freeze.total - freeze.paid] | max) }} {{ slip.currency }}</div></div>
+ <div class="ps-net"><span>المبلغ المدفوع / Paid</span><span>{{ "{:,.2f}".format(freeze.paid) }} {{ slip.currency }}</span></div>
+ {% if freeze.paid %}<div class="ps-declaration">أقرّ باستلام المبلغ المدفوع المبين فقط.</div>{% endif %}
+ {% else %}<div class="ps-net"><span>صافي المبلغ المدفوع / Net Pay</span><span>{{ "{:,.0f}".format(slip.net_pay or 0) }} {{ slip.currency }}</span></div>
+ <div class="ps-declaration">بإمضائي على هذه الوثيقة، أقرّ باستلام راتبي عن الشهر المذكور أعلاه بقيمة صافي المبلغ المبين.</div>{% endif %}<div class="ps-sign"><div>توقيع الموظف</div><div>التاريخ</div></div></div>
  <div class="ps-foot">{{ slip.name }}</div>
 </div>
 """

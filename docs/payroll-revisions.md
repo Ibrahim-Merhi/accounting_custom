@@ -18,3 +18,11 @@ Preview the figures and apply. The system checks for stale previews, posts the a
 ## Deployment checks
 
 Back up the site. Run migrations, build assets, clear cache and restart workers. Verify the daily scheduler is enabled. In a staging copy, test a paid employee, a shared draft and an employee on hold. Check each revised payable against the submitted accruals less submitted bank payments. Confirm the totals in the consolidated payslip and payroll register before rolling out to finance.
+
+## Salary freezes
+
+For new salaries, add rows under Salary Freezes before submitting. Pick the employee, company, component, expense account and cost center, then enter a positive amount and a reason. The hold reserves the selected payable without changing earnings, net salary, advances or deductions.
+
+On a submitted run use Revise Payroll and select Freeze Amount. Choose the allocation, leave the salary and deductions unchanged, and check the preview. This prepares the remaining payable for payment. Use Freeze for the full unpaid balance. Release existing component holds before making a separate salary revision for that employee.
+
+Use Actions → Fetch Frozen Salaries on the original completed payroll. Select one or more holds and choose Release Selected. Each selected row releases its full amount into a bank draft. Review and submit only when the employee is actually paid. The release date, user and draft reference are retained. The consolidated payslip shows the reason, hold status and actual submitted payments.

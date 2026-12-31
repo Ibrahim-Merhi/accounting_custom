@@ -7,6 +7,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate
 
+from accounting_custom.accounting import salary_freeze
 from accounting_custom.accounting.employee_profile import get_payroll_employee
 
 
@@ -45,6 +46,7 @@ class MultiCompanyPayrollRun(Document):
 		self.approval_status = "Direct Accounts Manager Approval"
 		self._clear_missing_payroll_entry_links()
 		self._create_payroll_entries()
+		salary_freeze.bind(self)
 		queued = False
 		for company_row in self.companies:
 			queued = self._process_company(company_row) or queued
@@ -81,7 +83,7 @@ class MultiCompanyPayrollRun(Document):
 		if self.docstatus != 1:
 			frappe.throw(_("Submit the payroll run before rebuilding its accounting entries."))
 
-		if frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
+		if self.salary_freezes or frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
 			frappe.throw(_("Use Revise Payroll for runs with existing revisions."))
 		entry_names = sorted({
 			entry_name
@@ -170,8 +172,8 @@ class MultiCompanyPayrollRun(Document):
 		}
 
 	def before_cancel(self):
-		if frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
-			frappe.throw(_("Use a correcting revision for a revised payroll."))
+		if self.salary_freezes or frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
+			frappe.throw(_("Payroll with freezes or revisions cannot be cancelled here."))
 
 	def on_cancel(self):
 		processed = set()
@@ -264,16 +266,21 @@ class MultiCompanyPayrollRun(Document):
 				frappe.throw(_("Deduction row {0}: source component, account, and cost center must match the employee salary allocation.").format(row.idx))
 
 	def _refresh_employee_totals(self):
+		frozen = salary_freeze.validate_freezes(self)
 		deductions = {}
 		for row in self.manual_deductions:
 			deductions[row.payroll_employee] = deductions.get(row.payroll_employee, 0) + flt(row.amount)
 		for row in self.employees:
-			previous_available = max(flt(row.net_salary) - flt(row.previously_paid), 0)
+			previous_available = max(flt(row.net_salary) - flt(row.previously_paid) - flt(row.frozen_amount), 0)
 			was_full_payment = abs(flt(row.pay_this_run) - previous_available) <= 0.01
 			scheduled = 0 if row.source_payroll_entry else self._scheduled_advance_deductions(row.payroll_employee)
 			row.deductions = 0 if row.source_payroll_entry else deductions.get(row.payroll_employee, 0) + scheduled
 			row.net_salary = flt(row.gross_salary) - flt(row.deductions)
-			available = max(flt(row.net_salary) - flt(row.previously_paid), 0)
+			row.frozen_amount = float(frozen[row.payroll_employee])
+			available = round(flt(row.net_salary) - flt(row.previously_paid) - row.frozen_amount, 2)
+			if available < 0 and row.frozen_amount:
+				frappe.throw(_("Frozen amount exceeds the remaining salary for {0}.").format(row.employee_name))
+			available = max(available, 0)
 			if flt(row.pay_this_run) < 0:
 				frappe.throw(_("Pay This Run for {0} - {1} cannot be negative.").format(row.employee_name, row.company))
 			if was_full_payment or flt(row.pay_this_run) > available:
@@ -326,6 +333,8 @@ class MultiCompanyPayrollRun(Document):
 		groups, people = {}, {}
 		revised = {r.salary_slip for r in frappe.get_all("Payroll Run Revision",
 			filters={"docstatus": 1}, fields=["salary_slip"])}
+		held = {(r.payroll_entry, r.payroll_employee) for r in frappe.get_all(salary_freeze.TABLE,
+			filters={"docstatus":1, "released_at":["is","not set"]}, fields=["payroll_entry","payroll_employee"])}
 		for profile in frappe.get_all("Employee Salary Profile", pluck="name"):
 			# Monthly payroll uses the salary that is effective on the first day of
 			# the period. A later revision naturally applies from the next month.
@@ -351,7 +360,7 @@ class MultiCompanyPayrollRun(Document):
 				if company_departure and getdate(company_departure) < period_start:
 					continue
 				slip = self._existing_salary_slip(payroll_employee)
-				if slip and slip.name in revised:
+				if slip and (slip.name in revised or (slip.payroll_entry, payroll_employee) in held):
 					# Revised slips must be released through the owning run to avoid a second payment plan.
 					continue
 				entry = slip.payroll_entry if slip else ""
@@ -454,6 +463,7 @@ class MultiCompanyPayrollRun(Document):
 				plans = {r.payroll_employee: flt(r.pay_this_run) for r in self.employees if r.source_payroll_entry == entry.name}
 				entry.set("custom_bank_payment_allocations", [])
 				by_employee = {}
+				entry.flags.pending_freezes = self.salary_freezes
 				for payable in entry.get_outstanding_payable_rows():
 					by_employee.setdefault(payable.employee, []).append(payable)
 				for employee, target in plans.items():
@@ -468,7 +478,7 @@ class MultiCompanyPayrollRun(Document):
 					for index, payable in enumerate(rows):
 						amount = remaining if index == len(rows) - 1 else min(flt(payable.amount), flt(target) * flt(payable.amount) / available) if available else 0
 						remaining -= amount
-						if amount > 0.01:
+						if round(amount, 2) > 0:
 							entry.append("custom_bank_payment_allocations", {"employee": employee, "payment_account": payment_account, "cost_center": payable.cost_center, "amount": amount})
 				entry.payment_account = payment_account
 				entry.custom_payment_payroll_run = self.name
@@ -495,6 +505,8 @@ class MultiCompanyPayrollRun(Document):
 				employee_row.salary_slip = slip.name if slip else employee_row.salary_slip
 				employee_row.net_salary = slip.net_pay if slip else employee_row.net_salary
 				employee_row.status = "Payment Ready" if employee_row.pay_this_run else "Deferred"
+				if employee_row.frozen_amount:
+					employee_row.status = "Partially Frozen" if employee_row.pay_this_run else "Frozen"
 		for employee in {row.employee for row in self.employees}:
 			sync_consolidated_payslip(employee, self.start_date, self.end_date)
 

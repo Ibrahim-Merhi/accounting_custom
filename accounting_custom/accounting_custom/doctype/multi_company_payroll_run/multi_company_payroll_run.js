@@ -2,15 +2,17 @@ frappe.ui.form.on("Multi Company Payroll Run", {
 	setup(frm) {
 		enable_employee_grid_search(frm);
 		frm.set_query("payroll_payable_account", "companies", (_doc, cdt, cdn) => ({filters:{company:locals[cdt][cdn].company,is_group:0,disabled:0,account_type:"Payable"}}));
-		frm.set_query("employee", "manual_deductions", () => ({filters:{name:["in",(frm.doc.employees||[]).map(r=>r.employee)]}}));
-		frm.set_query("company", "manual_deductions", (_doc, cdt, cdn) => {
-			const employee = locals[cdt][cdn].employee;
-			const companies = get_employee_companies(frm, employee);
-			return {filters:{name:["in",companies]}};
-		});
+		for (const table of ["manual_deductions", "salary_freezes"]) {
+			frm.set_query("employee", table, () => ({filters:{name:["in",(frm.doc.employees||[]).map(r=>r.employee)]}}));
+			frm.set_query("company", table, (_doc, cdt, cdn) => {
+				const employee = locals[cdt][cdn].employee;
+				const companies = get_employee_companies(frm, employee);
+				return {filters:{name:["in",companies]}};
+			});
+			frm.set_query("source_account", table, (_doc, cdt, cdn) => ({filters:{name:["in",get_source_allocations(frm, locals[cdt][cdn]).map(r=>r.account)]}}));
+			frm.set_query("source_cost_center", table, (_doc, cdt, cdn) => ({filters:{name:["in",get_source_allocations(frm, locals[cdt][cdn]).filter(r=>!locals[cdt][cdn].source_account || r.account===locals[cdt][cdn].source_account).map(r=>r.cost_center)]}}));
+		}
 		frm.set_query("salary_component", "manual_deductions", () => ({filters:{type:"Deduction",disabled:0}}));
-		frm.set_query("source_account", "manual_deductions", (_doc, cdt, cdn) => ({filters:{name:["in",get_source_allocations(frm, locals[cdt][cdn]).map(r=>r.account)]}}));
-		frm.set_query("source_cost_center", "manual_deductions", (_doc, cdt, cdn) => ({filters:{name:["in",get_source_allocations(frm, locals[cdt][cdn]).filter(r=>!locals[cdt][cdn].source_account || r.account===locals[cdt][cdn].source_account).map(r=>r.cost_center)]}}));
 	},
 	refresh(frm) {
 		enable_employee_grid_search(frm);
@@ -31,6 +33,7 @@ frappe.ui.form.on("Multi Company Payroll Run", {
 		}
 		if (frm.doc.docstatus===1) {
 			if (frm.doc.status === "Completed" && ["Accounts Manager", "System Manager"].some(role => frappe.user_roles.includes(role))) {
+				frm.add_custom_button(__("Fetch Frozen Salaries"), () => fetch_frozen_salaries(frm), __("Actions"));
 				frm.add_custom_button(__("Revise Payroll"), () => open_payroll_revision(frm), __("Actions"));
 				frm.add_custom_button(__("Revision History"), () =>
 					frappe.set_route("List", "Payroll Run Revision", {payroll_run: frm.doc.name}), __("Actions"));
@@ -195,7 +198,7 @@ async function render_company_summary(frm) {
 		const history = step.prior_entries.length ? `<div class="text-muted small mt-1">${step.prior_entries.length} ${__("earlier payment release(s) kept in history")}</div>` : "";
 		const status = payroll_step_status(step);
 		const pending = (frm.doc.employees || []).filter(r => r.company === step.company &&
-			["Freeze", "Defer", "Recovery"].includes(r.status)).length;
+			["Freeze", "Frozen", "Partially Frozen", "Defer", "Recovery"].includes(r.status)).length;
 		if (pending && step.current.bank_entry?.docstatus === 1) {
 			status.label = __("Exceptions to review") + " (" + pending + ")";
 			status.color = "orange";
@@ -221,7 +224,8 @@ async function show_company_payroll_entries(frm) {
 	dialog.show();
 }
 
-frappe.ui.form.on("Multi Company Payroll Deduction", {
+for (const child of ["Multi Company Payroll Deduction", "Multi Company Payroll Freeze"]) {
+frappe.ui.form.on(child, {
 	employee(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
 		const companies = get_employee_companies(frm, row.employee);
@@ -235,6 +239,7 @@ frappe.ui.form.on("Multi Company Payroll Deduction", {
 	source_component(frm, cdt, cdn) { clear_source(frm, cdt, cdn); autofill_source(frm, cdt, cdn); },
 	source_account(frm, cdt, cdn) { frappe.model.set_value(cdt, cdn, "source_cost_center", ""); autofill_source(frm, cdt, cdn); },
 });
+}
 
 function get_source_allocations(frm, row) {
 	return (frm.doc.allocation_summary || []).filter((allocation) =>
@@ -275,7 +280,7 @@ function map_deduction_employee(frm, cdt, cdn) {
 frappe.ui.form.on("Multi Company Payroll Employee", {
 	pay_this_run(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
-		const available = flt(row.net_salary) - flt(row.previously_paid);
+		const available = Math.max(0, flt(row.net_salary) - flt(row.previously_paid) - flt(row.frozen_amount));
 		if (flt(row.pay_this_run) < 0) frappe.model.set_value(cdt, cdn, "pay_this_run", 0);
 		if (flt(row.pay_this_run) > available) frappe.model.set_value(cdt, cdn, "pay_this_run", available);
 		frappe.model.set_value(cdt, cdn, "deferred_amount", Math.max(available - flt(row.pay_this_run), 0));
@@ -342,7 +347,10 @@ function open_payroll_revision(frm) {
 				{fieldname: "posting_date", fieldtype: "Date", label: __("Adjustment Posting Date"), reqd: 1, default: data.drafts?.[0]?.posting_date || frappe.datetime.get_today()},
 				{fieldtype: "Column Break"},
 				{fieldname: "instruction", fieldtype: "Select", label: __("Payment Instruction"), reqd: 1,
-					options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Remove"])]},
+					options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Freeze Amount", "Remove"])]},
+				{fieldname: "frozen_amount", fieldtype: "Currency", precision: 2, label: __("Frozen Amount"),
+					description: __("Reserve this amount from the selected allocation and prepare the remaining balance for payment."),
+					depends_on: "eval:doc.instruction=='Freeze Amount'"},
 				{fieldname: "due_date", fieldtype: "Date", label: __("Release Date"), depends_on: "eval:doc.instruction=='Defer'"},
 				{fieldname: "payment_account", fieldtype: "Link", options: "Account", label: __("Payment Account"),
 					default: data.payment_account, get_query: () => ({filters: {company: data.company, account_type: ["in", ["Bank","Cash"]], is_group: 0, disabled: 0}})},
@@ -363,6 +371,7 @@ function open_payroll_revision(frm) {
 						<table class="table table-bordered"><thead><tr><th></th><th>${__("Previous")}</th><th>${__("Revised")}</th></tr></thead>
 						<tbody>${rows.map(([name, old, next]) => `<tr><td>${name}</td><td>${amount(old)}</td><td>${amount(next)}</td></tr>`).join("")}</tbody></table>
 						<p>${escape(p.instruction)} ${escape(p.due_date)} · ${escape(p.payment_account)}</p>
+						${p.frozen_amount ? `<p>${__("Frozen Amount")} <b>${amount(p.frozen_amount)}</b> · ${escape(p.component)} · ${escape(p.cost_center)}</p>` : ""}
 						<p>${__("Already Paid")} <b>${amount(p.paid)}</b></p>
 						<p>${__("Bank Entry Draft")} <b>${amount(p.release_amount)}</b></p>
 						<p>${__("Recovery")} <b>${amount(p.recovery)}</b></p>
@@ -391,3 +400,70 @@ function open_payroll_revision(frm) {
 		dialog.show();
 	}
 }
+
+async function fetch_frozen_salaries(frm) {
+	const api = "accounting_custom.accounting.salary_freeze.";
+	const payroll_run = frm.doc.name;
+	const rows = await frappe.xcall(api + "fetch", {payroll_run});
+	if (!rows.length) return frappe.msgprint(__("No frozen salaries remain on this payroll."));
+	const escape = value => frappe.utils.escape_html(String(value ?? ""));
+	const dialog = new frappe.ui.Dialog({
+		title: __("Frozen Salaries"),
+		size: "extra-large",
+		fields: [{fieldtype: "HTML", fieldname: "summary"}],
+		primary_action_label: __("Release Selected"),
+		async primary_action() {
+			const selected = wrapper.find("input:checked").map((_, el) => rows[Number(el.value)].id).get();
+			if (!selected.length) return frappe.msgprint(__("Select frozen salary rows."));
+			dialog.disable_primary_action();
+			try {
+				const drafts = await frappe.xcall(api + "release", {payroll_run, selected});
+				dialog.hide();
+				await frm.reload_doc();
+				frappe.msgprint({
+					title: __("Bank Entry Drafts"), indicator: "green",
+					message: drafts.map(name => frappe.utils.get_form_link("Journal Entry", name, true)).join("<br>"),
+				});
+			} finally {
+				dialog.enable_primary_action();
+			}
+		},
+	});
+	const wrapper = dialog.fields_dict.summary.$wrapper;
+	const headings = ["Employee", "Company", "Salary Component", "Account", "Cost Center", "Reason", "Frozen Amount"];
+	wrapper.html(`<p class="text-muted">${__("Release prepares a bank draft. Submitted payments stay unchanged.")}</p>
+		<div class="table-responsive"><table class="table table-bordered table-hover">
+		<thead><tr><th></th>${headings.map(h => `<th>${escape(__(h))}</th>`).join("")}</tr></thead>
+		<tbody>${rows.map((r,i) => {
+			const currency = frm.doc.companies.find(c => c.company === r.company)?.currency;
+			return `<tr><td><input type="checkbox" value="${i}" aria-label="${escape(r.employee)}"></td>
+			${[r.employee,r.company,r.component,r.account,r.center,r.reason].map(v => `<td>${escape(v)}</td>`).join("")}
+			<td class="text-right text-nowrap"><b>${format_currency(r.amount,currency,2)}</b></td></tr>`;
+		}).join("")}</tbody></table></div>`);
+	dialog.show();
+}
+
+function update_frozen_totals(frm) {
+	if (frm.doc.docstatus !== 0) return;
+	const holds = frm.doc.salary_freezes || [];
+	for (const row of frm.doc.employees || []) {
+		const available = flt(row.net_salary) - flt(row.previously_paid);
+		const previous = Math.max(0, available - flt(row.frozen_amount));
+		const frozen = holds.filter(h => h.employee === row.employee && h.company === row.company)
+			.reduce((sum, h) => sum + flt(h.amount), 0);
+		if (flt(row.frozen_amount) === frozen) continue;
+		row.frozen_amount = flt(frozen, 2);
+		const remaining = Math.max(0, flt(available - frozen, 2));
+		row.pay_this_run = flt(previous - flt(row.pay_this_run), 2) === 0
+			? remaining : Math.min(flt(row.pay_this_run), remaining);
+		row.deferred_amount = flt(remaining - row.pay_this_run, 2);
+	}
+	frm.refresh_field("employees");
+}
+
+frappe.ui.form.on("Multi Company Payroll Freeze", {
+	employee: update_frozen_totals,
+	company: update_frozen_totals,
+	amount: update_frozen_totals,
+	salary_freezes_remove: update_frozen_totals,
+});

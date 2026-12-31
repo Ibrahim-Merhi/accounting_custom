@@ -22,6 +22,8 @@
   "employees",
   "deductions_section",
   "manual_deductions",
+  "freeze_section",
+  "salary_freezes",
   "allocations_section",
   "allocation_summary",
   "failure_section",
@@ -138,6 +140,19 @@
    "fieldtype": "Table",
    "label": "Manual Deductions",
    "options": "Multi Company Payroll Deduction"
+  },
+  {
+   "fieldname": "freeze_section",
+   "label": "Salary Freezes",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "salary_freezes",
+   "fieldtype": "Table",
+   "label": "Salary Freezes",
+   "options": "Multi Company Payroll Freeze",
+   "no_copy": 1
   },
   {
    "collapsible": 1,

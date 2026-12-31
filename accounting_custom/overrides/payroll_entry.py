@@ -93,10 +93,12 @@ class CustomPayrollEntry(PayrollEntry):
 		result = []
 		for row in self._get_managed_payable_rows(precision):
 			amount = flt(row.amount) - paid.get((row.employee, row.cost_center), 0)
-			if amount > 0.01:
+			if round(amount, 2) > 0:
 				result.append(frappe._dict({"employee": row.employee, "cost_center": row.cost_center, "amount": round(flt(amount), int(precision))}))
 		from accounting_custom.accounting.payroll_revision import revised_outstanding
-		return revised_outstanding(self, result)
+		from accounting_custom.accounting.salary_freeze import active, reserve
+		holds = active(self.name, self.flags.pending_freezes)
+		return reserve(revised_outstanding(self, result), holds)
 
 	@frappe.whitelist()
 	def get_bank_payment_allocation_defaults(self):
@@ -144,6 +146,9 @@ class CustomPayrollEntry(PayrollEntry):
 
 	def set_accounting_entries_for_bank_entry(self, je_payment_amount, user_remark):
 		rows = self.get("custom_bank_payment_allocations") or []
+		from accounting_custom.accounting.salary_freeze import active
+		if not rows and active(self.name):
+			frappe.throw(_("Use the unfrozen payment allocations or Fetch Frozen Salaries."))
 		if not self._is_managed_payroll() or not rows:
 			return super().set_accounting_entries_for_bank_entry(je_payment_amount, user_remark)
 		draft_entry = frappe.db.sql("""select j.name from `tabJournal Entry` j join `tabJournal Entry Account` a on a.parent=j.name where j.docstatus=0 and j.voucher_type='Bank Entry' and a.reference_type='Payroll Entry' and a.reference_name=%s limit 1""", self.name)
@@ -217,7 +222,7 @@ class CustomPayrollEntry(PayrollEntry):
 			for cost_center, amount in sorted(amounts.items()):
 				if amount < -0.01:
 					frappe.throw(_("Deductions exceed salary allocated to cost center {0} for employee {1}.").format(cost_center, slip.employee))
-				if amount > 0.01:
+				if round(amount, 2) > 0:
 					rows.append(frappe._dict(employee=slip.employee, cost_center=cost_center, amount=round(flt(amount), int(precision))))
 		return rows
 

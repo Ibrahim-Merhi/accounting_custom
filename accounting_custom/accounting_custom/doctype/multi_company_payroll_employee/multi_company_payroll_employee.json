@@ -12,6 +12,7 @@
   "deductions",
   "previously_paid",
   "pay_this_run",
+  "frozen_amount",
   "deferred_amount",
   "net_salary",
   "source_payroll_entry",
@@ -89,6 +90,15 @@
    "label": "Pay This Run",
    "precision": "2",
    "reqd": 1
+  },
+  {
+   "fieldname": "frozen_amount",
+   "fieldtype": "Currency",
+   "label": "Frozen Amount",
+   "precision": "2",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
   },
   {
    "columns": 1,

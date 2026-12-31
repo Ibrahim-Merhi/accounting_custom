@@ -28,7 +28,7 @@ def calculate(gross, deductions, paid, instruction, due_date=None):
 	net = gross - deductions
 	if min(gross, deductions, net, paid) < 0:
 		frappe.throw(_("Salary and balances cannot be negative."))
-	if instruction not in ("Pay Now", "Freeze", "Defer", "Remove"):
+	if instruction not in ("Pay Now", "Freeze", "Defer", "Remove", "Freeze Amount"):
 		frappe.throw(_("Invalid payment instruction."))
 	if instruction == "Defer" and (not due_date or getdate(due_date) <= getdate(today())):
 		frappe.throw(_("Choose a future payment date."))
@@ -99,6 +99,9 @@ def _context(run, employee, company):
 			frappe.throw(_("Missing source Payroll Entry."))
 		entry = frappe.get_doc("Payroll Entry", row.source_payroll_entry, for_update=True)
 		entry.check_permission("read")
+		from accounting_custom.accounting.salary_freeze import active
+		if any(emp == identity for emp, cc in active(entry.name)):
+			frappe.throw(_("Release the component holds using Fetch Frozen Salaries before revising this employee."))
 		slip = run._existing_salary_slip(identity)
 		if not slip or slip.payroll_entry != entry.name or entry.docstatus != 1 or entry.company != company or slip.currency != data.currency:
 			frappe.throw(_("Submitted payroll and salary slip must match the company, currency and period."))
@@ -166,6 +169,21 @@ def _plan(run, request):
 	if p.instruction != "Remove" and money(a.amount) + delta < 0:
 		frappe.throw(_("Salary reduction exceeds the selected allocation."))
 	net, release, recovery = calculate(gross, deductions, money(p.paid), p.instruction, p.due_date)
+	if p.instruction == "Freeze Amount":
+		held = money(request.frozen_amount)
+		if p.added or delta or deductions != money(p.previous_deductions):
+			frappe.throw(_("Use an existing salary without simultaneous earnings or deduction changes."))
+		entry = frappe.get_doc("Payroll Entry", p.payroll_entry)
+		if entry.custom_multi_company_payroll_run != run.name:
+			frappe.throw(_("Freeze the amount on the original payroll run."))
+		remaining = balances(entry, p.payroll_employee).get(p.cost_center, 0)
+		component = money(a.amount) - sum(money(r.amount) for r in entry.custom_manual_deductions
+			if (r.employee,r.source_account,r.source_cost_center,r.source_component) ==
+			(p.payroll_employee,p.expense_account,p.cost_center,p.component))
+		if held <= 0 or held > min(component, remaining, net-money(p.paid)):
+			frappe.throw(_("The hold must be positive and within the unpaid component and cost center balance."))
+		p.frozen_amount = float(held)
+		release = net - money(p.paid) - held
 	p.update(revised_gross=float(gross), revised_deductions=float(deductions), net_salary=float(net),
 		release_amount=float(release), recovery=float(recovery), allocation=index,
 		payment_account=request.payment_account or p.payment_account)
@@ -294,6 +312,8 @@ def _bank(entry, p):
 	amounts = balances(entry, p.payroll_employee)
 	if sum(amounts.values()) != money(p.net_salary) - money(p.paid):
 		frappe.throw(_("Payroll payable does not reconcile to the revised salary and submitted payments."))
+	if p.frozen_amount:
+		amounts[p.cost_center] -= money(p.frozen_amount)
 	drafts = _drafts(entry.name)
 	if len(drafts) > 1:
 		frappe.throw(_("Multiple open Bank Entries require reconciliation."))
@@ -347,6 +367,14 @@ def _record(run, entry, p):
 	row.update(dict(gross_salary=p.revised_gross, deductions=p.revised_deductions, net_salary=p.net_salary,
 		previously_paid=p.paid, pay_this_run=p.release_amount, deferred_amount=max(0, p.net_salary-p.paid-p.release_amount),
 		status="Recovery" if p.recovery else p.instruction))
+	if p.frozen_amount:
+		row.frozen_amount = p.frozen_amount
+		row.deferred_amount = 0
+		row.status = "Partially Frozen" if p.release_amount else "Frozen"
+		run.append("salary_freezes", dict(employee=p.employee, company=p.company, payroll_employee=p.payroll_employee,
+			source_component=p.component, source_cost_center=p.cost_center, source_account=p.expense_account,
+			amount=p.frozen_amount, note=p.reason, payroll_entry=entry.name, frozen_at=frappe.utils.now_datetime(),
+			frozen_by=frappe.session.user))
 	allocations = [r for r in run.allocation_summary if r.payroll_employee == p.payroll_employee and r.company == p.company]
 	allocation = allocations[p.allocation]
 	allocation.amount = float(money(allocation.amount) + money(p.revised_gross) - money(p.previous_gross))
@@ -393,7 +421,7 @@ def revised_outstanding(entry, rows):
 	actions = {r.payroll_employee:r.instruction for r in revisions}
 	result = [r for r in rows if r.employee not in actions]
 	for employee, instruction in actions.items():
-		if instruction != "Pay Now":
+		if instruction not in ("Pay Now", "Freeze Amount"):
 			continue
 		amounts = balances(entry, employee)
 		remaining = sum(amounts.values())
@@ -414,10 +442,12 @@ def check_bank_submission(doc, method=None):
 			grouped[(line.reference_name, line.party)][line.cost_center] += Decimal(str(line.debit_in_account_currency or 0))
 	for (name, employee), amounts in sorted(grouped.items()):
 		entry = frappe.get_doc("Payroll Entry", name, for_update=True)
+		from accounting_custom.accounting.salary_freeze import validate_bank
+		validate_bank(entry, employee, amounts)
 		revision = latest(name, employee)
 		if not revision:
 			continue
-		if revision.instruction != "Pay Now" or (revision.adjustment and getdate(doc.posting_date) < getdate(revision.posting_date)):
+		if revision.instruction not in ("Pay Now", "Freeze Amount") or (revision.adjustment and getdate(doc.posting_date) < getdate(revision.posting_date)):
 			frappe.throw(_("Payment is blocked by payroll revision {0}.").format(revision.name))
 		open_amounts = balances(entry, employee)
 		if any(line.account != entry.payroll_payable_account or line.credit_in_account_currency
