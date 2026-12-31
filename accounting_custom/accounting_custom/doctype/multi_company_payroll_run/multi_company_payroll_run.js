@@ -238,8 +238,47 @@ async function record_payroll_payment(frm, company, account, list, parts, dialog
 	});
 	dialog.hide();
 	await frm.reload_doc();
-	frappe.msgprint({title:__("Payment Recorded"), indicator:"green",
-		message:journals.map(name => frappe.utils.get_form_link("Journal Entry", name, true)).join("<br>")});
+	show_payment_payslips(frm, journals);
+}
+
+function show_payment_payslips(frm, journals) {
+	const preview = new frappe.ui.Dialog({
+		title: __("Payment Recorded") + " · " + __("Print Payslips"),
+		size: "extra-large",
+		fields: [{fieldtype:"HTML", fieldname:"receipts"}],
+		primary_action_label: __("Print"),
+		primary_action() { frame[0].contentWindow.print(); },
+	});
+	const root = preview.fields_dict.receipts.$wrapper;
+	const bar = $("<div>", {class:"d-flex align-items-center flex-wrap mb-2"}).appendTo(root);
+	const layout = $("<select>", {class:"form-control w-auto mr-3", "aria-label":__("Print Format")}).appendTo(bar);
+	for (const n of [1, 4, 6]) {
+		$("<option>", {value:n, text:__(n + " per A4")}).appendTo(layout);
+	}
+	layout.val(localStorage.getItem("accounting_payslips_per_a4") || "1");
+	for (const name of journals) {
+		$("<a>", {class:"mr-3", href:frappe.utils.get_form_link("Journal Entry", name), text:name, target:"_blank"}).appendTo(bar);
+	}
+	const warning = $("<div>", {class:"text-danger mb-2", text:__("Payment history exceeds the available space. Choose fewer payslips per A4.")}).hide().appendTo(root);
+	const frame = $("<iframe>", {title:__("Print Payslips"), style:"width:100%;height:62vh;border:0"}).appendTo(root);
+	function render() {
+		preview.get_primary_btn().prop("disabled", true);
+		const params = new URLSearchParams({doctype:frm.doctype, name:frm.doc.name,
+			format:"Payroll Payslips - " + layout.val() + " per A4", no_letterhead:"1", salary_payments:journals.join(",")});
+		frame.attr("src", "/printview?" + params);
+	}
+	frame.on("load", () => {
+		const cards = Array.from(frame[0].contentDocument?.querySelectorAll(".batch-grid .ps") || []);
+		const overflow = cards.some(card => card.classList.contains("ps-installment") && card.scrollHeight > card.clientHeight + 1);
+		warning.toggle(overflow);
+		preview.get_primary_btn().prop("disabled", !cards.length || overflow);
+	});
+	layout.on("change", () => {
+		localStorage.setItem("accounting_payslips_per_a4", layout.val());
+		render();
+	});
+	preview.show();
+	render();
 }
 
 async function open_partial_payment(frm, row, currency, paymentAccount, submit) {
@@ -488,6 +527,8 @@ frappe.ui.form.on("Multi Company Payroll Employee", {
 });
 
 function print_payslips(frm, format) {
+	const perPage = format.match(/(1|4|6) per A4$/);
+	if (perPage) localStorage.setItem("accounting_payslips_per_a4", perPage[1]);
 	const url = `/printview?doctype=${encodeURIComponent(frm.doctype)}&name=${encodeURIComponent(frm.docname)}&format=${encodeURIComponent(format)}&no_letterhead=1&trigger_print=1`;
 	window.open(url, "_blank");
 }

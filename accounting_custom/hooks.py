@@ -82,6 +82,8 @@ doctype_list_js = {
 jinja = {
 	"methods": [
 		"accounting_custom.accounting.salary_freeze.payslip_freezes",
+		"accounting_custom.accounting.payroll_receipt.payslip_payment",
+		"accounting_custom.accounting.payroll_receipt.payslip_recipients",
 		"accounting_custom.utils.voucher_print.payment_receipts",
 		"accounting_custom.utils.voucher_print.payment_employee_arabic_name",
 		"accounting_custom.utils.voucher_print.multi_donation_receipts",

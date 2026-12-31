@@ -88,6 +88,14 @@ function add_payroll_journal_actions(frm) {
 		row.reference_type === "Payroll Entry" && row.reference_name
 	)?.reference_name;
 	if (!payroll_reference) return;
+	if (frm.doc.docstatus === 1 && frm.doc.voucher_type === "Bank Entry" && frm.doc.custom_multi_company_payroll_run) {
+		frm.add_custom_button(__("Print Payslips"), () => {
+			const perPage = localStorage.getItem("accounting_payslips_per_a4") || "1";
+			const params = new URLSearchParams({doctype:"Multi Company Payroll Run", name:frm.doc.custom_multi_company_payroll_run,
+				format:"Payroll Payslips - " + perPage + " per A4", no_letterhead:"1", salary_payments:frm.doc.name});
+			window.open("/printview?" + params, "_blank");
+		}, __("Payroll Flow"));
+	}
 
 	frm.add_custom_button(__("Back to Payroll Entry"), () => {
 		frappe.set_route("Form", "Payroll Entry", payroll_reference);

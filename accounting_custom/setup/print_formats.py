@@ -704,7 +704,8 @@ PAYSLIP_CSS = r"""
 """
 
 PAYSLIP_CARD = r"""
-<div class="ps">
+{% set receipt = payslip_payment(slip) %}
+<div class="ps{% if receipt and (receipt.previous or receipt.balance) %} ps-installment{% endif %}">
  <div class="ps-head"><div><div class="ps-title">وثيقة استلام راتب</div><div class="ps-label">Salary Receipt</div></div><div class="ps-period"><b>{{ frappe.utils.formatdate(slip.start_date, "MMMM yyyy") }}</b><br>{{ frappe.utils.formatdate(slip.start_date) }} — {{ frappe.utils.formatdate(slip.end_date) }}</div></div>
  <div class="ps-person"><div><div class="ps-label">الاسم / Employee</div><div class="ps-value">{{ slip.employee_name_arabic or slip.employee_name }}</div></div><div><div class="ps-label">المسمى الوظيفي / Designation</div><div class="ps-value">{{ slip.designation or "—" }}</div></div></div>
  <div class="ps-body"><div class="ps-columns">
@@ -714,7 +715,18 @@ PAYSLIP_CARD = r"""
  {% if freeze %}
  <div class="ps-reasons"><b>تجميد الراتب / Salary Freeze</b>
  {% for hold in freeze.lines %}<div>{{ hold.company | e }} · {{ hold.source_component | e }} · {{ "{:,.2f}".format(hold.amount) }} {{ slip.currency }} · {{ hold.note | e }}{% if hold.released_at %} · تم رفع التجميد{% endif %}</div>{% endfor %}
- <div>صافي الراتب {{ "{:,.2f}".format(slip.net_pay) }} · المجمّد {{ "{:,.2f}".format(freeze.total) }} · المتاح للصرف {{ "{:,.2f}".format([0, slip.net_pay - freeze.total - freeze.paid] | max) }} {{ slip.currency }}</div></div>
+ {% if not receipt %}<div>صافي الراتب {{ "{:,.2f}".format(slip.net_pay) }} · المجمّد {{ "{:,.2f}".format(freeze.total) }} · المتاح للصرف {{ "{:,.2f}".format([0, slip.net_pay - freeze.total - freeze.paid] | max) }} {{ slip.currency }}</div>{% endif %}</div>
+ {% endif %}
+ {% if receipt and (receipt.previous or receipt.balance) %}
+ <div class="ps-net"><span>الدفعة الحالية · {{ frappe.utils.formatdate(receipt.current.posting_date, "dd/MM/yyyy") }}</span><span dir="ltr">{{ "{:,.2f}".format(receipt.current.amount) }} {{ slip.currency }}</span></div>
+ <div class="ps-declaration">
+ {% if receipt.previous %}<div><b>الدفعات السابقة</b> {% for payment in receipt.previous %}<span dir="ltr">{{ frappe.utils.formatdate(payment.posting_date, "dd/MM/yyyy") }} ({{ "{:,.2f}".format(payment.amount) }} {{ slip.currency }})</span>{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+ <div><b>صافي الراتب</b> {{ "{:,.2f}".format(slip.net_pay) }} · <b>إجمالي المدفوع</b> {{ "{:,.2f}".format(receipt.total) }} · <b>المتبقي</b> {{ "{:,.2f}".format([receipt.balance,0]|max) }} {{ slip.currency }}</div>
+ بإمضائي على هذه الوثيقة، أقرّ باستلام مبلغ <b dir="ltr">{{ "{:,.2f}".format(receipt.current.amount) }} {{ slip.currency }}</b>
+ {% if receipt.balance > 0 %}كدفعة جزئية من راتبي عن الشهر المذكور أعلاه، ويتبقى لي <span dir="ltr">{{ "{:,.2f}".format(receipt.balance) }} {{ slip.currency }}</span>.
+ {% elif receipt.balance == 0 %}وهو المبلغ المتبقي من راتبي عن الشهر المذكور أعلاه، وبذلك أكون قد استلمت كامل راتبي عن هذا الشهر.
+ {% else %}عن الشهر المذكور أعلاه. المبلغ الزائد قيد المراجعة.{% endif %}</div>
+ {% elif freeze and not receipt %}
  <div class="ps-net"><span>المبلغ المدفوع / Paid</span><span>{{ "{:,.2f}".format(freeze.paid) }} {{ slip.currency }}</span></div>
  {% if freeze.paid %}<div class="ps-declaration">أقرّ باستلام المبلغ المدفوع المبين فقط.</div>{% endif %}
  {% else %}<div class="ps-net"><span>صافي المبلغ المدفوع / Net Pay</span><span>{{ "{:,.0f}".format(slip.net_pay or 0) }} {{ slip.currency }}</span></div>
@@ -738,11 +750,29 @@ def _batch_payslip_html(per_page):
 		card_css = """
 .batch-grid .ps{height:100%;font-size:13px;display:flex;flex-direction:column}
 .batch-grid .ps-head{padding:12px 14px;border-bottom-width:3px}.batch-grid .ps-title{font-size:24px}.batch-grid .ps-period{font-size:12px;line-height:1.5}.batch-grid .ps-person{padding:10px 14px;gap:9px}.batch-grid .ps-label{font-size:11px}.batch-grid .ps-value{font-size:14px}.batch-grid .ps-body{padding:10px 12px;flex:1;display:flex;flex-direction:column;gap:8px}.batch-grid .ps-columns{gap:9px}.batch-grid .ps-box-title{padding:7px 8px;font-size:13px}.batch-grid .ps-row{padding:6px 8px;font-size:12px}.batch-grid .ps-reasons{margin-top:0;font-size:10px;padding:6px 8px}.batch-grid .ps-net{margin-top:0;padding:9px 10px;font-size:15px}.batch-grid .ps-declaration{margin-top:0;padding:8px;font-size:11px;line-height:1.5}.batch-grid .ps-sign{margin-top:auto;gap:18px;font-size:12px}.batch-grid .ps-sign div{padding-top:22px}.batch-grid .ps-foot{padding:5px 10px;font-size:9px}
+.batch-grid .ps-installment{line-height:1.15}
+.batch-grid .ps-installment .ps-head{padding:4px 9px}
+.batch-grid .ps-installment .ps-title{font-size:19px}
+.batch-grid .ps-installment .ps-period{font-size:10px}
+.batch-grid .ps-installment .ps-reasons{padding:3px 6px;line-height:1.2}
+.batch-grid .ps-installment .ps-value{font-size:12px}
+.batch-grid .ps-installment .ps-person{padding:5px 10px}
+.batch-grid .ps-installment .ps-body{padding:6px 9px;gap:4px;line-height:1.15}
+.batch-grid .ps-installment .ps-box-title{padding:4px;font-size:11px}
+.batch-grid .ps-installment .ps-row{padding:2px 4px;font-size:10px}
+.batch-grid .ps-installment .ps-net{padding:4px 6px;font-size:12px}
+.batch-grid .ps-installment .ps-declaration{padding:4px 6px;font-size:10px;line-height:1.3}
+.batch-grid .ps-installment .ps-sign div{padding-top:14px}
 """
 	else:
 		card_css = """
 .batch-grid .ps{height:100%;font-size:8px;display:flex;flex-direction:column}
 .batch-grid .ps-head{padding:7px 9px;border-bottom-width:2px}.batch-grid .ps-title{font-size:14px}.batch-grid .ps-period{font-size:8px}.batch-grid .ps-person{padding:6px 9px;gap:5px}.batch-grid .ps-label{font-size:7px}.batch-grid .ps-value{font-size:9px}.batch-grid .ps-body{padding:6px 9px;flex:1;display:flex;flex-direction:column}.batch-grid .ps-columns{gap:6px}.batch-grid .ps-box-title{padding:3px 5px;font-size:8px}.batch-grid .ps-row{padding:2px 5px;font-size:7.5px}.batch-grid .ps-reasons{margin-top:4px;padding:3px 5px;font-size:6.5px;line-height:1.2}.batch-grid .ps-net{margin-top:5px;padding:4px 6px;font-size:9px}.batch-grid .ps-declaration{margin-top:5px;padding:3px 5px;font-size:7px;line-height:1.35}.batch-grid .ps-sign{margin-top:auto;gap:12px;font-size:7px}.batch-grid .ps-sign div{padding-top:10px}.batch-grid .ps-foot{padding:2px 8px;font-size:6px}
+.batch-grid .ps-installment{line-height:1.15}
+.batch-grid .ps-installment .ps-head,.batch-grid .ps-installment .ps-person{padding:3px 7px}
+.batch-grid .ps-installment .ps-body{padding:3px 6px;line-height:1.12}
+.batch-grid .ps-installment .ps-box-title,.batch-grid .ps-installment .ps-row{padding:1px 3px}
+.batch-grid .ps-installment .ps-net,.batch-grid .ps-installment .ps-declaration{margin-top:3px;padding:2px 4px}
 """
 	layout_css = f"""
 .batch-grid{{display:grid;grid-template-columns:repeat({columns},1fr);grid-template-rows:repeat({rows},1fr);gap:{gap};height:280mm;page-break-after:always;break-after:page}}
@@ -755,7 +785,7 @@ def _batch_payslip_html(per_page):
 <style>
 {layout_css}
 </style>
-{{% for employee_group in doc.employees|groupby("employee") %}}
+{{% for employee_group in payslip_recipients(doc)|groupby("employee") %}}
  {{% if loop.index0 % {per_page} == 0 %}}<div class="batch-grid">{{% endif %}}
  {{% set payslip_name = frappe.db.get_value("Employee Consolidated Payslip", {{"employee": employee_group.grouper, "start_date": doc.start_date, "end_date": doc.end_date}}, "name") %}}
  {{% if payslip_name %}}{{% set slip = frappe.get_doc("Employee Consolidated Payslip", payslip_name) %}}{PAYSLIP_CARD}{{% endif %}}
