@@ -9,6 +9,7 @@ from frappe.utils import getdate, today
 
 from accounting_custom.accounting.consolidated_payslip import sync_consolidated_payslip
 from accounting_custom.accounting.employee_profile import get_payroll_employee
+from accounting_custom.accounting.payroll_gross import total_gross
 
 REV = "Payroll Run Revision"
 RUN = "Multi Company Payroll Run"
@@ -412,10 +413,17 @@ def _record(run, entry, p, save_run=True):
 	if p.instruction == "Remove":
 		for item in allocations:
 			item.amount = 0
-	company = next(c for c in run.companies if c.company == p.company)
+	companies = [c for c in run.companies if c.company == p.company]
 	people = [r for r in run.employees if r.company == p.company and r.status != "Remove"]
+	if len(companies) > 1:
+		# Legacy runs split the same company across several Payroll Entries.
+		companies = [c for c in companies if c.payroll_entry == entry.name]
+		people = [r for r in people if r.source_payroll_entry == entry.name]
+	if len(companies) != 1:
+		frappe.throw(_("Cannot identify a unique company row for this Payroll Entry."))
+	company = companies[0]
 	company.employee_count = len(people)
-	company.gross_salary = sum(r.gross_salary for r in people)
+	company.gross_salary = float(total_gross(people))
 	run.flags.ignore_validate_update_after_submit = True
 	if save_run:
 		run.save()

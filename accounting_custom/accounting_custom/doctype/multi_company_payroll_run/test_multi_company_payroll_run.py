@@ -88,9 +88,9 @@ class TestMultiCompanyPayrollRun(FrappeTestCase):
                 {"company": "Company B", "payroll_payable_account": "Payable B", "currency": "USD", "status": "Ready"},
             ],
             "employees": [
-                {"employee": "MASTER-1", "company": "Company A", "payroll_employee": "PAY-1", "pay_this_run": 200},
-                {"employee": "MASTER-2", "company": "Company A", "payroll_employee": "PAY-2", "pay_this_run": 450},
-                {"employee": "MASTER-3", "company": "Company B", "payroll_employee": "PAY-3", "pay_this_run": 300},
+                {"employee": "MASTER-1", "company": "Company A", "payroll_employee": "PAY-1", "gross_salary": 200, "pay_this_run": 100},
+                {"employee": "MASTER-2", "company": "Company A", "payroll_employee": "PAY-2", "gross_salary": 450, "pay_this_run": 350},
+                {"employee": "MASTER-3", "company": "Company B", "payroll_employee": "PAY-3", "gross_salary": 300, "pay_this_run": 200},
             ],
         })
         run._refresh_company_totals()
@@ -219,7 +219,7 @@ class TestMultiCompanyPayrollRun(FrappeTestCase):
         run = frappe.get_doc({
             "doctype": "Multi Company Payroll Run",
             "name": "MCPR-REPAIR",
-            "companies": [{"company": "Company", "payroll_entry": "PE-1"}],
+            "companies": [{"company": "Company", "payroll_entry": "PE-1", "gross_salary": 650}],
             "employees": [{
                 "employee": "MASTER-1", "company": "Company", "payroll_employee": "PAY-1",
                 "source_payroll_entry": "PE-1", "pay_this_run": 500,
@@ -240,6 +240,7 @@ class TestMultiCompanyPayrollRun(FrappeTestCase):
             return_value=entry,
         ):
             run._configure_payment_plans()
+        self.assertEqual(run.companies[0].gross_salary, 650)
 
         entry.append.assert_called_once_with("custom_bank_payment_allocations", {
             "employee": "PAY-1", "payment_account": "Cash Account",
@@ -253,7 +254,7 @@ class TestMultiCompanyPayrollRun(FrappeTestCase):
         paid = [frappe._dict({"employee": "EMP-1", "cost_center": "CC-1", "amount": 200})]
         with patch.object(CustomPayrollEntry, "_get_managed_payable_rows", return_value=payable), patch(
             "accounting_custom.overrides.payroll_entry.frappe.db.sql", return_value=paid
-        ):
+        ), patch.object(frappe, "get_all", return_value=[]):
             rows = entry.get_outstanding_payable_rows()
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].amount, 300, repr(rows))

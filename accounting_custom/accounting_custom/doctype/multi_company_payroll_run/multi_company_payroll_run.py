@@ -8,6 +8,7 @@ from frappe.model.document import Document
 from frappe.utils import flt, getdate
 
 from accounting_custom.accounting import salary_freeze
+from accounting_custom.accounting.payroll_gross import total_gross
 from accounting_custom.accounting.employee_profile import get_payroll_employee
 
 
@@ -20,6 +21,12 @@ class MultiCompanyPayrollRun(Document):
 		self._refresh_employee_totals()
 		if self.docstatus == 0:
 			self._refresh_company_totals()
+		elif self.docstatus == 1:
+			# Keep the existing company child IDs and payroll links on approval.
+			for company in self.companies:
+				company.gross_salary = float(total_gross(
+					r for r in self.employees if r.company == company.company
+				))
 		self._validate_company_rows(require_accounts=self.docstatus == 1)
 		if self.docstatus == 1:
 			self._validate_payroll_prerequisites()
@@ -270,12 +277,28 @@ class MultiCompanyPayrollRun(Document):
 		deductions = {}
 		for row in self.manual_deductions:
 			deductions[row.payroll_employee] = deductions.get(row.payroll_employee, 0) + flt(row.amount)
+		# A payment release carries a submitted slip. Keep its gross separate
+		# from the already calculated net, without scheduling deductions twice.
+		names = {r.salary_slip for r in self.employees if r.source_payroll_entry and r.salary_slip}
+		carried = {s.name: s for s in frappe.get_all("Salary Slip", filters={
+			"name": ["in", sorted(names)], "docstatus": 1,
+		}, fields=["name", "employee", "company", "payroll_entry", "gross_pay", "net_pay"])} if names else {}
 		for row in self.employees:
 			previous_available = max(flt(row.net_salary) - flt(row.previously_paid) - flt(row.frozen_amount), 0)
 			was_full_payment = abs(flt(row.pay_this_run) - previous_available) <= 0.01
 			scheduled = 0 if row.source_payroll_entry else self._scheduled_advance_deductions(row.payroll_employee)
 			row.deductions = 0 if row.source_payroll_entry else deductions.get(row.payroll_employee, 0) + scheduled
-			row.net_salary = flt(row.gross_salary) - flt(row.deductions)
+			slip = carried.get(row.salary_slip)
+			if row.source_payroll_entry and row.salary_slip:
+				if not slip or (slip.employee, slip.company, slip.payroll_entry) != (
+					row.payroll_employee, row.company, row.source_payroll_entry
+				):
+					frappe.throw(_("Check the submitted Salary Slip for {0}.").format(row.payroll_employee))
+				row.gross_salary = slip.gross_pay
+				# Deductions were already recorded on the original payroll.
+				row.net_salary = slip.net_pay
+			else:
+				row.net_salary = flt(row.gross_salary) - flt(row.deductions)
 			row.frozen_amount = float(frozen[row.payroll_employee])
 			available = round(flt(row.net_salary) - flt(row.previously_paid) - row.frozen_amount, 2)
 			if available < 0 and row.frozen_amount:
@@ -310,7 +333,7 @@ class MultiCompanyPayrollRun(Document):
 				) or (None, None)
 				values = {"company": company, "payroll_payable_account": payable, "currency": currency, "status": "Ready"}
 			values["employee_count"] = len({row.payroll_employee for row in rows})
-			values["gross_salary"] = sum(flt(row.pay_this_run) for row in rows)
+			values["gross_salary"] = float(total_gross(rows))
 			self.append("companies", values)
 
 	def _scheduled_advance_deductions(self, employee):
@@ -377,10 +400,9 @@ class MultiCompanyPayrollRun(Document):
 			scheduled = 0 if entry else self._scheduled_advance_deductions(payroll_employee)
 			net_after_deductions = net if entry else net - scheduled
 			outstanding = max(net_after_deductions - paid, 0)
-			self.append("employees", {"employee": employee, "employee_name": data["name"], "company": company, "payroll_employee": payroll_employee, "gross_salary": net, "deductions": scheduled, "previously_paid": paid, "pay_this_run": outstanding, "deferred_amount": 0, "net_salary": net_after_deductions, "source_payroll_entry": entry or None, "salary_slip": data["slip"].name if data["slip"] else None, "status": "Outstanding Payment" if entry else "Ready"})
-			g = groups.setdefault(company, {"employees": set(), "amount": 0, "entries": set(), "needs_new_entry": False})
+			self.append("employees", {"employee": employee, "employee_name": data["name"], "company": company, "payroll_employee": payroll_employee, "gross_salary": data["slip"].gross_pay if entry else data["gross"], "deductions": scheduled, "previously_paid": paid, "pay_this_run": outstanding, "deferred_amount": 0, "net_salary": net_after_deductions, "source_payroll_entry": entry or None, "salary_slip": data["slip"].name if data["slip"] else None, "status": "Outstanding Payment" if entry else "Ready"})
+			g = groups.setdefault(company, {"employees": set(), "entries": set(), "needs_new_entry": False})
 			g["employees"].add(payroll_employee)
-			g["amount"] += outstanding
 			if entry: g["entries"].add(entry)
 			else: g["needs_new_entry"] = True
 		if not self.employees:
@@ -389,7 +411,7 @@ class MultiCompanyPayrollRun(Document):
 			payable, currency = frappe.db.get_value("Company", company, ["default_payroll_payable_account", "default_currency"]) or (None, None)
 			entry = next(iter(data["entries"])) if len(data["entries"]) == 1 and not data["needs_new_entry"] else None
 			status = "Outstanding Payment" if data["entries"] and not data["needs_new_entry"] else "Ready"
-			self.append("companies", {"company": company, "payroll_payable_account": payable, "currency": currency, "employee_count": len(data["employees"]), "gross_salary": data["amount"], "payroll_entry": entry, "payroll_entry_count": len(data["entries"]), "status": status})
+			self.append("companies", {"company": company, "payroll_payable_account": payable, "currency": currency, "employee_count": len(data["employees"]), "payroll_entry": entry, "payroll_entry_count": len(data["entries"]), "status": status})
 		self.status = "Employees Loaded"
 		self.save()
 		return {"companies": len(self.companies), "employees": len(self.employees)}
