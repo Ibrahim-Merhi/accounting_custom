@@ -224,10 +224,22 @@ async function render_company_summary(frm) {
 		const amount = balance == null || (step.settlement.missing && !balance)
 			? "—" : format_currency(balance, item?.currency, 2);
 		const unpaid = balance > 0
-			? `<button class="btn btn-link p-0 font-weight-bold" type="button" data-unpaid="${index}">${amount}</button>` : amount;
-		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(gross || 0, item?.currency, 2)}</td><td class="text-right"><strong>${net}</strong></td><td class="text-right">${unpaid}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color} text-wrap h-auto">${escape(status.label)}</span></td></tr>`;
+			? `<button class="mp-balance" type="button" data-unpaid="${index}" title="${escape(__("Remaining Unpaid Amount"))}">${amount}</button>` : amount;
+		const [label, ...details] = status.label.split(" · ");
+		return `<tr>
+			<td class="mp-company"><strong>${escape(step.company)}</strong><small>${escape(item?.account)}</small></td>
+			<td>${escape(item?.currency)}</td><td class="mp-num">${item?.employees.size || 0}</td>
+			<td class="mp-num">${format_currency(gross || 0, item?.currency, 2)}</td>
+			<td class="mp-num mp-emphasis">${net}</td><td class="mp-num">${unpaid}</td>
+			<td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}">${escape(status.name)}</a>${history}</td>
+			<td><span class="mp-badge mp-${status.color}">${escape(label)}</span>
+				${details.length ? `<small>${escape(details.join(" · "))}</small>` : ""}</td></tr>`;
 	}).join("");
-	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th class="text-right">${__("Net Salary")}</th><th class="text-right">${__("Remaining Unpaid Amount")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="mp-scroll"><table class="mcpr-table">
+		<thead><tr><th scope="col">${__("Company")} · ${__("Payroll Payable Account")}</th><th scope="col">${__("Currency")}</th>
+		${["Employees","Gross Salary","Net Salary","Remaining Unpaid Amount"].map(label => `<th scope="col" class="mp-num">${__(label)}</th>`).join("")}
+		<th scope="col">${__("Linked Entry")}</th><th scope="col">${__("Status")}</th></tr></thead>
+		<tbody>${rows}</tbody></table></div>`);
 	frm.fields_dict.company_summary_html.$wrapper.off("click.unpaid").on("click.unpaid", "[data-unpaid]", event => {
 		const company = steps[Number(event.currentTarget.dataset.unpaid)].company;
 		return show_unpaid_employees(frm, company, summaries.get(company)?.currency);
@@ -384,43 +396,77 @@ async function show_unpaid_employees(frm, company, currency) {
 	});
 	const wrapper = dialog.fields_dict.balances.$wrapper;
 	const link = (type, name) => frappe.utils.get_form_link(type, name, true);
+	const panel = wrapper.closest(".modal-dialog").addClass("mcpr-payment-dialog");
 	const body = rows.map((row, index) => {
-		const actions = row.drafts.map(name => link("Journal Entry", name));
+		const actions = [];
 		const eligible = canPay && row.payable > 0;
-		if (canRevise && row.state === "Frozen") {
-			actions.push(`<button type="button" class="btn btn-xs btn-default" data-release="${index}">${__("Release")}</button>`);
+		if (eligible) {
+			actions.push(`<button type="button" class="btn btn-sm btn-primary" data-pay="${index}">${__("Pay Now")}</button>`);
+			actions.push(`<button type="button" class="btn btn-sm btn-default" data-partial="${index}">${__("Pay Partially")}</button>`);
 		}
-		if (eligible) actions.push(`<button type="button" class="btn btn-xs btn-primary" data-pay="${index}">${__("Pay Now")}</button>`);
-		if (eligible) actions.push(`<button type="button" class="btn btn-xs btn-default mt-1" data-partial="${index}">${__("Pay Partially")}</button>`);
-		return `<tr><td>${eligible ? `<input type="checkbox" data-person="${index}" aria-label="${esc(row.employee)}">` : ""}</td>
-			<td>${esc(row.employee_name)}<br><small>${esc(row.employee)}</small></td>
-			<td>${link("Payroll Entry", row.payroll_entry)}</td>
-			<td class="text-right">${money(row.net)}</td><td class="text-right">${money(row.paid)}</td>
-			<td class="text-right"><strong>${money(row.balance)}</strong></td>
-			<td class="text-right">${money(row.payable)}</td>
-			<td>${esc(__(row.state))}${row.draft ? "<br>" + __("Bank Entry Draft") : ""}</td>
-			<td>${actions.join("<br>")}</td></tr>`;
+		if (canRevise && row.state === "Frozen") {
+			actions.push(`<button type="button" class="btn btn-sm btn-default" data-release="${index}">${__("Release")}</button>`);
+		}
+		const state = row.state === "Unpaid" && row.paid > 0 ? "Partially Paid" : row.state;
+		const tone = state === "Frozen" ? "blue" : state === "Deferred" ? "gray" : "orange";
+		const drafts = row.drafts.map(name => `<small>${__("Bank Entry Draft")} · ${link("Journal Entry", name)}</small>`).join("");
+		return `<tr data-index="${index}"><td class="mp-check">${eligible ? `<input type="checkbox" data-person="${index}" aria-label="${esc(row.employee)}">` : ""}</td>
+			<td class="mp-name"><strong dir="auto">${esc(row.employee_name)}</strong>
+				<small><bdi>${esc(row.employee)}</bdi> · ${link("Payroll Entry", row.payroll_entry)}</small>${drafts}</td>
+			${[row.net,row.paid,row.balance,row.payable].map((v,i) => `<td class="mp-num${i===2?" mp-emphasis":""}">${money(v)}</td>`).join("")}
+			<td><span class="mp-badge mp-${tone}">${esc(__(state))}</span>${row.draft && !drafts ? `<small>${__("Bank Entry Draft")}</small>` : ""}</td>
+			<td><div class="mp-actions">${actions.join("")}</div></td></tr>`;
 	}).join("");
-	wrapper.html(`${canPay ? `<p><b>${__("Payment Account")}</b> · ${esc(account)} · ${esc(frappe.datetime.get_today())}</p>
-		<p class="text-muted">${__("Pay Now and Pay Selected submit Bank Entries for payments already made. No funds are transferred. Deferred amounts selected here are released now.")}</p>` : ""}
-		<div style="overflow:auto;max-height:50vh"><table class="table table-bordered">
-		<thead class="bg-light" style="position:sticky;top:0"><tr><th>${canPay ? `<input type="checkbox" class="select-all" aria-label="${__("Select All")}">` : ""}</th>
-		${["Employee","Payroll Entry","Net Salary","Already Paid","Remaining Unpaid Amount","Payable Now","Status","Payment"]
-			.map(label => `<th>${esc(__(label))}</th>`).join("")}</tr></thead>
-		<tbody>${body}</tbody><tfoot><tr><th colspan="5">${__("Total")}</th>
-		<th class="text-right">${money(status[company].outstanding)}</th><td colspan="3"></td></tr></tfoot></table></div>
-		<strong class="selection"></strong>`);
+	const payable = rows.reduce((sum, row) => sum + row.payable, 0);
+	wrapper.html(`<div class="mcpr-balances">
+		<div class="mp-overview">
+			<div><small>${__("Remaining Unpaid Amount")}</small><strong dir="ltr">${money(status[company].outstanding)}</strong></div>
+			<div><small>${__("Payable Now")}</small><strong dir="ltr">${money(payable)}</strong></div>
+			${canPay ? `<div><small>${__("Payment Account")} · ${esc(frappe.datetime.get_today())}</small><bdi>${esc(account)}</bdi></div>` : ""}
+		</div>
+		<div class="mp-tools"><input class="form-control mp-search" type="search" placeholder="${esc(__("Search employees"))}" aria-label="${esc(__("Search employees"))}">
+			<span class="mp-count"></span>
+			${canPay ? `<button type="button" class="btn btn-link btn-sm mp-clear">${__("Clear selection")}</button>` : ""}
+		</div>
+		<div class="mp-scroll"><table class="mcpr-table">
+		<thead><tr><th class="mp-check">${canPay ? `<input type="checkbox" class="select-all" aria-label="${__("Select visible rows")}" title="${__("Select visible rows")}">` : ""}</th>
+		${["Employee","Net Salary","Already Paid","Unpaid","Payable Now","Status","Payment"]
+			.map((label,i) => `<th scope="col" class="${i>0 && i<5?"mp-num":""}">${esc(__(label))}</th>`).join("")}</tr></thead>
+		<tbody>${body}</tbody></table><div class="mp-empty" hidden>${__("No matching employees")}</div></div>
+		${canPay ? `<div class="mp-notice">${__("Pay Now and Pay Selected submit Bank Entries for payments already made. No funds are transferred. Deferred amounts selected here are released now.")}</div>` : ""}
+	</div>`);
 	const boxes = wrapper.find("[data-person]");
 	const selected = () => boxes.filter(":checked").get().map(el => rows[Number(el.dataset.person)]);
+	const visible = () => boxes.filter((_,el) => !el.closest("tr").hidden);
+	const selection = $('<strong class="mp-selection" aria-live="polite">').prependTo(panel.find(".modal-footer"));
+	const records = wrapper.find("tbody tr");
 	let busy = false;
 	function update() {
+		const count = records.filter((_,tr) => !tr.hidden).length;
+		wrapper.find(".mp-count").text(count + " / " + rows.length + " " + __("Employees"));
+		wrapper.find(".mp-empty").prop("hidden", !!count);
 		if (!canPay) return;
 		const list = selected();
-		wrapper.find(".select-all").prop("checked", !!list.length && list.length === boxes.length)
-			.prop("indeterminate", list.length > 0 && list.length < boxes.length);
-		wrapper.find(".selection").text(__("Selected") + " · " + list.length + " · " + format_currency(list.reduce((v,r) => v + r.payable, 0), currency, 2));
-		dialog.get_primary_btn().prop("disabled", busy || !list.length);
+		const shown = visible();
+		const checked = shown.filter(":checked").length;
+		boxes.each((_,el) => el.closest("tr").classList.toggle("mp-selected", el.checked));
+		wrapper.find(".select-all").prop("checked", !!checked && checked === shown.length)
+			.prop("disabled", busy || !shown.length).prop("indeterminate", checked > 0 && checked < shown.length);
+		wrapper.find(".mp-clear").prop("disabled",busy || !list.length);
+		selection.text(__("Selected") + " · " + list.length + " · " + money(list.reduce((v,r) => v + r.payable, 0)) +
+			(list.length > checked ? " · " + (list.length - checked) + " " + __("hidden by search") + " · " + __("Clear search to pay all selected employees.") : ""));
+		dialog.get_primary_btn().prop("disabled", busy || !list.length || list.length > checked);
 	}
+	wrapper.find(".mp-search").on("input", function() {
+		const q = this.value.trim().toLowerCase();
+		records.each((i,tr) => {
+			const r = rows[i];
+			tr.hidden = ![r.employee_name,r.employee,r.payroll_entry,...r.drafts].join(" ").toLowerCase().includes(q);
+		});
+		wrapper.find(".mp-scroll").scrollTop(0);
+		update();
+	});
+	wrapper.find(".mp-clear").on("click", () => {boxes.prop("checked", false); update();});
 	async function pay(list, parts) {
 		if (!list.length || busy) return;
 		busy = true;
@@ -434,7 +480,7 @@ async function show_unpaid_employees(frm, company, currency) {
 			update();
 		}
 	}
-	wrapper.on("change", ".select-all", e => { boxes.prop("checked", e.target.checked); update(); });
+	wrapper.on("change", ".select-all", e => { visible().prop("checked", e.target.checked); update(); });
 	boxes.on("change", update);
 	wrapper.on("click", "a", () => dialog.hide());
 	wrapper.on("click", "[data-pay]", e => pay([rows[Number(e.currentTarget.dataset.pay)]]));
