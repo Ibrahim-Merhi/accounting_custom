@@ -91,7 +91,9 @@ class CustomPayrollEntry(PayrollEntry):
 		for row in frappe.db.sql("""select a.party as employee, a.cost_center, sum(a.debit_in_account_currency) amount from `tabJournal Entry Account` a join `tabJournal Entry` j on j.name=a.parent where j.docstatus=1 and j.voucher_type='Bank Entry' and a.reference_type='Payroll Entry' and a.reference_name=%s and a.account=%s group by a.party, a.cost_center""", (self.name, self.payroll_payable_account), as_dict=True):
 			paid[(row.employee, row.cost_center)] = flt(row.amount)
 		result = []
-		for row in self._get_managed_payable_rows(precision):
+		revised = set(frappe.get_all("Payroll Run Revision",
+			filters={"payroll_entry": self.name, "docstatus": 1}, pluck="payroll_employee"))
+		for row in self._get_managed_payable_rows(precision, revised):
 			amount = flt(row.amount) - paid.get((row.employee, row.cost_center), 0)
 			if round(amount, 2) > 0:
 				result.append(frappe._dict({"employee": row.employee, "cost_center": row.cost_center, "amount": round(flt(amount), int(precision))}))
@@ -188,7 +190,7 @@ class CustomPayrollEntry(PayrollEntry):
 		self.save(ignore_permissions=True)
 
 
-	def _get_managed_payable_rows(self, precision):
+	def _get_managed_payable_rows(self, precision, revised=()):
 		rows = []
 		deductions = {}
 		for deduction in self.get("custom_manual_deductions") or []:
@@ -200,6 +202,8 @@ class CustomPayrollEntry(PayrollEntry):
 			advance_deductions[key] = advance_deductions.get(key, 0) + flt(deduction.get("amount"))
 		slips = frappe.get_all("Salary Slip", filters={"payroll_entry": self.name, "docstatus": 1}, fields=["employee", "net_pay"], order_by="employee")
 		for slip in slips:
+			if slip.employee in revised:
+				continue
 			amounts = {}
 			for component in PROFILE_COMPONENTS:
 				for allocation in self._profile_allocations(slip.employee, component):

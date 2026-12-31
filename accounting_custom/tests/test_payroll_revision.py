@@ -62,3 +62,36 @@ class TestPayrollRevision(TestCase):
 		journal.accounts.append(line)
 		with self.assertRaises(frappe.ValidationError):
 			rev.check_bank_submission(journal)
+
+	def test_revision_reduces_only_manual_deductions(self):
+		from accounting_custom.accounting.payroll_slip_sync import _deductions
+		advance = frappe._dict(amount=50, additional_salary="ADV")
+		manual = frappe._dict(amount=30, additional_salary="MAN")
+		slip = frappe._dict(deductions=[advance, manual], employee="A", get_component_totals=lambda _: 80)
+		entry = frappe._dict(custom_manual_deductions=[frappe._dict(employee="A", additional_salary="MAN")])
+		_deductions(slip, entry, rev.money(55))
+		self.assertEqual((advance.amount, manual.amount), (50, 5))
+
+	def test_revision_preserves_other_earnings(self):
+		from accounting_custom.accounting.payroll_slip_sync import _earnings
+		basic = frappe._dict(amount=450, salary_component="Basic Salary")
+		transport = frappe._dict(amount=100, salary_component="Transportation")
+		_earnings(frappe._dict(earnings=[basic, transport]), frappe._dict(
+			component="Basic Salary", previous_gross=550, revised_gross=600))
+		self.assertEqual((basic.amount, transport.amount), (500, 100))
+
+	@patch.object(frappe, "get_all")
+	def test_totals_exclude_future_periods(self, get_all):
+		from accounting_custom.accounting.payroll_slip_sync import _refresh_totals
+		date = frappe.utils.getdate
+		get_all.side_effect = [
+			[frappe._dict(name="prior", gross_pay=200, net_pay=190, start_date=date("2026-01-01"))],
+			[frappe._dict(salary_component="Salary", total=200)],
+		]
+		slip = frappe._dict(employee="A", company="C", gross_pay=500, net_pay=450,
+			start_date=date("2026-02-01"), earnings=[frappe._dict(amount=500, salary_component="Salary")],
+			deductions=[], flags=frappe._dict(), save=lambda **kwargs: None,
+			get_year_to_date_period=lambda: (date("2026-01-01"), date("2026-12-31")))
+		_refresh_totals(slip)
+		self.assertEqual(get_all.call_args_list[0].kwargs["filters"]["end_date"], ["<", slip.start_date])
+		self.assertEqual((slip.year_to_date, slip.month_to_date, slip.earnings[0].year_to_date), (640, 450, 700))

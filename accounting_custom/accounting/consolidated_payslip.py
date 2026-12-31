@@ -45,7 +45,13 @@ def sync_consolidated_payslip(master_employee, start_date, end_date):
 	for fieldname, amount in _component_totals([row.name for row in slips]).items():
 		doc.set(fieldname, amount)
 	doc.deduction_reasons = _deduction_reasons([row.name for row in slips], doc.currency)
+	synced = {c.salary_slip for c in changes if frappe.parse_json(c.details).get("slip_synchronized")}
 	for change in changes:
+		if change.salary_slip in synced:
+			difference = change.revised_deductions - change.previous_deductions
+			if difference:
+				doc.deduction_reasons = (doc.deduction_reasons or "") + f"\n{frappe.utils.escape_html(change.reason)} ({difference:+.2f})"
+			continue
 		deltas = [(change.component, change.revised_gross - change.previous_gross)]
 		if change.instruction == "Remove":
 			deltas = [(a["component"], -flt(a["amount"])) for a in frappe.parse_json(change.details)["allocations"]]

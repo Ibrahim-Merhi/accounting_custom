@@ -38,6 +38,8 @@ def after_migrate():
 
 
 def setup_accounting_customizations():
+	from accounting_custom.accounting.payroll_slip_sync import ensure_revision_component
+	ensure_revision_component()
 	ensure_accounting_roles()
 	ensure_party_type_permissions()
 	ensure_payroll_account_manager_permissions()

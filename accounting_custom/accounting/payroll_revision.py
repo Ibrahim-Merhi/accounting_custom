@@ -1,4 +1,4 @@
-"""Append-only payroll corrections. Submitted slips and bank vouchers stay intact."""
+"""Append-only payroll corrections. Synchronize slips and preserve posted bank vouchers."""
 import hashlib
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -113,6 +113,8 @@ def _context(run, employee, company):
 			previous_deductions=prior.revised_deductions if prior else slip.total_deduction,
 			protected=float(money(slip.total_deduction) - sum(money(r.amount) for r in entry.custom_manual_deductions if r.employee == identity)),
 			paid=run._paid_amount(entry.name, identity), previous_revision=prior.name if prior else None)
+		if prior:
+			data.protected = frappe.parse_json(prior.details).get("protected", data.protected)
 		if prior and prior.payroll_run != run.name:
 			frappe.throw(_("This salary is managed by revision {0}. Use payroll run {1}.").format(prior.name, prior.payroll_run))
 		if prior and prior.payment_account:
@@ -297,14 +299,21 @@ def _remove_draft_lines(draft, entry, employee):
 			frappe.throw(_("Cannot isolate the employee's draft payment."))
 		credits = [c for c in draft.accounts if c.cost_center == row.cost_center and c.credit_in_account_currency
 			and not c.party and c.exchange_rate == 1 and frappe.get_cached_value("Account", c.account, "account_type") in ("Cash", "Bank")]
-		if len(credits) != 1 or money(credits[0].credit_in_account_currency) < amount:
+		total = sum(money(c.credit_in_account_currency) for c in credits)
+		# Multiple funding rows are interchangeable only for the same account
+		# or when the entire pool belongs to this debit.
+		if total < amount or (total != amount and len({c.account for c in credits}) > 1):
 			frappe.throw(_("Ambiguous draft bank split. No payment was changed."))
-		credit = credits[0]
-		left = money(credit.credit_in_account_currency) - amount
-		if left:
-			credit.credit_in_account_currency = credit.credit = float(left)
-		else:
-			draft.remove(credit)
+		for credit in credits:
+			part = min(amount, money(credit.credit_in_account_currency))
+			left = money(credit.credit_in_account_currency) - part
+			if left:
+				credit.credit_in_account_currency = credit.credit = float(left)
+			else:
+				draft.remove(credit)
+			amount -= part
+			if not amount:
+				break
 		draft.remove(row)
 
 
@@ -408,6 +417,8 @@ def apply_revision(payroll_run, changes, token):
 	if not token or token != p.token:
 		frappe.throw(_("Payroll or payment details changed. Preview again."))
 	entry = _add_employee(run, p) if p.added else frappe.get_doc("Payroll Entry", p.payroll_entry)
+	from accounting_custom.accounting.payroll_slip_sync import synchronize
+	synchronize(entry, p)
 	_adjust(entry, p)
 	_bank(entry, p)
 	return _record(run, entry, p)

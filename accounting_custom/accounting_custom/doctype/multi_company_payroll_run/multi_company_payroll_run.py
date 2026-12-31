@@ -67,7 +67,7 @@ class MultiCompanyPayrollRun(Document):
 			)
 
 	def _complete_processing(self):
-		self._configure_payment_plans()
+		self._configure_payment_plans(create_bank_drafts=True)
 		self._refresh_generated_documents()
 		self.status = "Completed"
 		frappe.msgprint(
@@ -453,13 +453,17 @@ class MultiCompanyPayrollRun(Document):
 		return False
 
 
-	def _configure_payment_plans(self):
+	def _configure_payment_plans(self, create_bank_drafts=False):
+		processed = set()
 		for company_row in self.companies:
 			payment_account = frappe.db.get_value("Company", company_row.company, "custom_default_payroll_payment_account")
 			if not payment_account:
 				frappe.throw(_("Set Default Payroll Payment Account in Company {0}.").format(company_row.company))
 			for entry_name in self._company_entry_names(company_row.company, company_row):
-				entry = frappe.get_doc("Payroll Entry", entry_name)
+				if entry_name in processed:
+					continue
+				processed.add(entry_name)
+				entry = frappe.get_doc("Payroll Entry", entry_name, for_update=True)
 				plans = {r.payroll_employee: flt(r.pay_this_run) for r in self.employees if r.source_payroll_entry == entry.name}
 				entry.set("custom_bank_payment_allocations", [])
 				by_employee = {}
@@ -474,16 +478,21 @@ class MultiCompanyPayrollRun(Document):
 					# while ``available`` is only the remaining payable. Never recreate
 					# an allocation for an amount that has already been settled.
 					target = min(flt(target), available)
-					remaining = target
-					for index, payable in enumerate(rows):
-						amount = remaining if index == len(rows) - 1 else min(flt(payable.amount), flt(target) * flt(payable.amount) / available) if available else 0
-						remaining -= amount
+					remaining = flt(target, 2)
+					for payable in rows:
+						if remaining <= 0 or available <= 0:
+							break
+						amount = min(remaining, flt(payable.amount, 2), flt(remaining * payable.amount / available, 2))
+						available = flt(available - payable.amount, 2)
+						remaining = flt(remaining - amount, 2)
 						if round(amount, 2) > 0:
 							entry.append("custom_bank_payment_allocations", {"employee": employee, "payment_account": payment_account, "cost_center": payable.cost_center, "amount": amount})
 				entry.payment_account = payment_account
 				entry.custom_payment_payroll_run = self.name
 				entry.flags.ignore_validate_update_after_submit = True
 				entry.save(ignore_permissions=True)
+				if create_bank_drafts and entry.custom_bank_payment_allocations:
+					entry.set_accounting_entries_for_bank_entry(None, None)
 
 	def _refresh_generated_documents(self):
 		for company_row in self.companies:

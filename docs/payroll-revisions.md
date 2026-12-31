@@ -1,5 +1,7 @@
 # Payroll revisions
 
+Completion automatically prepares Bank Entry drafts for released amounts. Treasury submission confirms actual payment. No transfer is initiated by payroll.
+
 Use **Actions → Revise Payroll** on a completed, submitted Multi Company Payroll Run. An Accounts Manager or System Manager must also have access to the run and relevant company documents. Apply one employee and company at a time. For a split salary repeat for the other affected companies.
 
 Select the employee or check **Add missing employee**. A missing employee must already have a payroll identity, an effective salary profile and an applicable salary structure. The company must be in the run. The preview uses the period profile and scheduled advances. If actual HRMS calculations differ, the transaction stops.
@@ -13,7 +15,7 @@ Enter the revised **totals**, including existing deductions. Choose the salary a
 
 Preview the figures and apply. The system checks for stale previews, posts the accrual difference on the selected posting date and updates the linked company draft. If a draft becomes empty it is deleted. Multiple drafts, ambiguous bank splits, unsupported currencies and mismatched balances stop the revision.
 
-**Actions → Revision History** includes the reason, actor, previous and revised totals, recovery amount and related vouchers. Use the most recent revision per salary slip for outstanding recovery review. Submitted salary slips remain the original HRMS records. Use the updated consolidated payslip and payroll register for revised figures. Correct errors with a further revision.
+**Actions → Revision History** includes the reason, actor, previous and revised totals, recovery amount and related vouchers. Use the most recent revision per salary slip for outstanding recovery review. Applying a revision updates the linked managed Salary Slip in place, including component amounts and totals. Revision history retains the previous amounts. The consolidated payslip and register use the revised figures. Submitted accounting vouchers remain available alongside any adjustment journals. Correct errors with a further revision.
 
 ## Deployment checks
 
