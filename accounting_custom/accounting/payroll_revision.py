@@ -95,6 +95,12 @@ def _context(run, employee, company):
 		data.previous_gross = float(sum(money(a.amount) for a in data.allocations))
 		data.protected = data.previous_deductions = float(run._scheduled_advance_deductions(identity))
 	else:
+		if not row.source_payroll_entry and row.salary_slip:
+			# Legacy runs linked only the submitted salary slip.
+			row.source_payroll_entry = frappe.db.get_value("Salary Slip", {
+				"name": row.salary_slip, "employee": identity, "company": company,
+				"start_date": run.start_date, "end_date": run.end_date, "docstatus": 1,
+			}, "payroll_entry")
 		if not row.source_payroll_entry:
 			frappe.throw(_("Missing source Payroll Entry."))
 		entry = frappe.get_doc("Payroll Entry", row.source_payroll_entry, for_update=True)

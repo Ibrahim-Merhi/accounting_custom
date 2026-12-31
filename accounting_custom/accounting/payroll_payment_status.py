@@ -5,9 +5,9 @@ import frappe
 from frappe.utils import flt
 
 
-def summarize(employees, salaries, payments, holds):
+def summarize(employees, salaries, payments, holds, drafts=None):
 	result = defaultdict(lambda: dict(unpaid=0, frozen=0, deferred=0, recovery=0,
-		missing=0, paid=0, outstanding=0, draft=False))
+		missing=0, paid=0, outstanding=0, draft=False, details=[]))
 	seen = set()
 	for row in employees:
 		key = (row.source_payroll_entry, row.payroll_employee)
@@ -30,10 +30,17 @@ def summarize(employees, salaries, payments, holds):
 		if balance > 0:
 			stats["unpaid"] += 1
 			stats["outstanding"] = flt(stats["outstanding"] + balance, 2)
+			state = "Unpaid"
 			if key in holds or instruction == "Freeze":
+				state = "Frozen"
 				stats["frozen"] += 1
 			elif instruction == "Defer" or (not instruction and row.status == "Deferred"):
 				stats["deferred"] += 1
+				state = "Deferred"
+			stats["details"].append(dict(employee=row.employee, employee_name=row.employee_name,
+				payroll_employee=row.payroll_employee, payroll_entry=row.source_payroll_entry,
+				net=net, paid=paid, balance=balance, state=state, draft=bool(draft),
+				drafts=(drafts or {}).get(key, [])))
 	return dict(result)
 
 
@@ -70,13 +77,26 @@ def company_status(payroll_run: str):
 	payments = frappe.db.sql("""
 		select a.reference_name, a.party,
 			sum(case when j.docstatus=1 then a.debit_in_account_currency - a.credit_in_account_currency else 0 end),
-			max(j.docstatus=0)
+			j.docstatus, j.name
 		from `tabJournal Entry Account` a
 		join `tabJournal Entry` j on j.name=a.parent
 		join `tabPayroll Entry` p on p.name=a.reference_name and p.company=j.company
 		where a.reference_type='Payroll Entry' and a.reference_name in %s and a.party_type='Employee'
 			and a.account=p.payroll_payable_account and j.voucher_type='Bank Entry' and j.docstatus<2
-		group by a.reference_name, a.party
+		group by a.reference_name, a.party, j.docstatus, j.name
 	""", (entries,))
+	drafts = defaultdict(list)
+	paid = defaultdict(float)
+	names = [name for _, _, _, status, name in payments if not status]
+	visible = set(frappe.get_list("Journal Entry", filters={"name": ["in", names]},
+		pluck="name", limit_page_length=0)) if names else set()
+	for entry, employee, amount, status, name in payments:
+		key = (entry, employee)
+		if status:
+			paid[key] += flt(amount)
+		else:
+			links = drafts[key]
+			if name in visible:
+				links.append(name)
 	return summarize(run.employees, salaries,
-		{(entry, employee): (flt(amount), draft) for entry, employee, amount, draft in payments}, holds)
+		{key: (flt(paid[key], 2), key in drafts) for key in paid.keys() | drafts.keys()}, holds, drafts)

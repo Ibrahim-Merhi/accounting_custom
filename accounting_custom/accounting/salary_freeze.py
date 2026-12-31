@@ -87,7 +87,7 @@ def validate_bank(entry, employee, amounts):
 def fetch(payroll_run):
 	run = revision._run(payroll_run)
 	names = {r.payroll_employee:r.employee_name for r in run.employees}
-	rows = [dict(id=r.name, employee=names[r.payroll_employee], company=r.company,
+	rows = [dict(id=r.name, employee=names[r.payroll_employee], payroll_employee=r.payroll_employee, company=r.company,
 		component=r.source_component, account=r.source_account, center=r.source_cost_center,
 		reason=r.note, amount=r.amount) for r in run.salary_freezes if not r.released_at]
 	# Include full freezes created with the original revision workflow.
@@ -98,7 +98,7 @@ def fetch(payroll_run):
 		latest[r.payroll_employee] = r
 	for r in latest.values():
 		if r.instruction == "Freeze" and r.net_salary > r.paid:
-			rows.append(dict(id=r.name, employee=names[r.payroll_employee], company=r.company,
+			rows.append(dict(id=r.name, employee=names[r.payroll_employee], payroll_employee=r.payroll_employee, company=r.company,
 				component=_("Full Balance"), reason=r.reason, amount=r.net_salary-r.paid))
 	return rows
 

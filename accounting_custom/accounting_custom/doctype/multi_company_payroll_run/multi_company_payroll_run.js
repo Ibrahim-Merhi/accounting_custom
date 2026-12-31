@@ -213,13 +213,69 @@ async function render_company_summary(frm) {
 		if (!summaries.has(row.company)) summaries.set(row.company, {company: row.company, account: "", currency: "", gross: 0, employees: new Set()});
 		if (row.status !== "Remove") summaries.get(row.company).employees.add(row.employee);
 	});
-	const rows = steps.map((step) => {
+	const rows = steps.map((step, index) => {
 		const item = summaries.get(step.company);
 		const history = step.prior_entries.length ? `<div class="text-muted small mt-1">${step.prior_entries.length} ${__("earlier payment release(s) kept in history")}</div>` : "";
 		const status = payroll_step_status(step);
-		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(item?.gross || 0, item?.currency, 0)}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color} text-wrap h-auto">${escape(status.label)}</span></td></tr>`;
+		const balance = step.settlement?.outstanding;
+		const amount = balance == null || (step.settlement.missing && !balance)
+			? "—" : format_currency(balance, item?.currency, 2);
+		const unpaid = balance > 0
+			? `<button class="btn btn-link p-0 font-weight-bold" type="button" data-unpaid="${index}">${amount}</button>` : amount;
+		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(item?.gross || 0, item?.currency, 0)}</td><td class="text-right">${unpaid}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color} text-wrap h-auto">${escape(status.label)}</span></td></tr>`;
 	}).join("");
-	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th class="text-right">${__("Remaining Unpaid Amount")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+	frm.fields_dict.company_summary_html.$wrapper.off("click.unpaid").on("click.unpaid", "[data-unpaid]", event => {
+		const company = steps[Number(event.currentTarget.dataset.unpaid)].company;
+		return show_unpaid_employees(frm, company, summaries.get(company)?.currency);
+	});
+}
+
+async function show_unpaid_employees(frm, company, currency) {
+	const esc = value => frappe.utils.escape_html(String(value ?? ""));
+	const money = value => esc(format_currency(value, currency, 2));
+	const status = await frappe.xcall("accounting_custom.accounting.payroll_payment_status.company_status",
+		{payroll_run: frm.doc.name});
+	const rows = status[company]?.details || [];
+	if (!rows.length) {
+		await render_company_summary(frm);
+		return frappe.msgprint(__("No outstanding salaries found."));
+	}
+	const canRevise = frm.doc.status === "Completed" &&
+		["Accounts Manager", "System Manager"].some(role => frappe.user_roles.includes(role));
+	const dialog = new frappe.ui.Dialog({
+		title: __("Remaining Unpaid Amount") + " · " + esc(company),
+		size: "extra-large", fields: [{fieldtype:"HTML", fieldname:"balances"}],
+	});
+	const wrapper = dialog.fields_dict.balances.$wrapper;
+	const link = (type, name) => frappe.utils.get_form_link(type, name, true);
+	const body = rows.map((row, index) => {
+		const actions = row.drafts.map(name => link("Journal Entry", name));
+		const frozen = row.state === "Frozen";
+		if (canRevise && (frozen || !row.draft)) {
+			actions.push(`<button type="button" class="btn btn-xs btn-primary" data-pay="${index}">${frozen ? __("Release") : __("Pay Now")}</button>`);
+		}
+		return `<tr><td>${esc(row.employee_name)}<br><small>${esc(row.employee)}</small></td>
+			<td>${link("Payroll Entry", row.payroll_entry)}</td>
+			<td class="text-right">${money(row.net)}</td><td class="text-right">${money(row.paid)}</td>
+			<td class="text-right"><strong>${money(row.balance)}</strong></td>
+			<td>${esc(__(row.state))}${row.draft ? "<br>" + __("Bank Entry Draft") : ""}</td>
+			<td>${actions.join("<br>")}</td></tr>`;
+	}).join("");
+	wrapper.html(`<p>${__("Open a Bank Entry draft to review all included employees before submitting payment.")}</p>
+		<div style="overflow:auto;max-height:58vh"><table class="table table-bordered">
+		<thead class="bg-light" style="position:sticky;top:0"><tr>${["Employee","Payroll Entry","Net Salary","Already Paid","Remaining Unpaid Amount","Status","Payment"]
+			.map(label => `<th>${esc(__(label))}</th>`).join("")}</tr></thead>
+		<tbody>${body}</tbody><tfoot><tr><th colspan="4">${__("Total")}</th>
+		<th class="text-right">${money(status[company].outstanding)}</th><td colspan="2"></td></tr></tfoot></table></div>`);
+	wrapper.on("click", "a", () => dialog.hide());
+	wrapper.on("click", "[data-pay]", event => {
+		const row = rows[Number(event.currentTarget.dataset.pay)];
+		dialog.hide();
+		if (row.state === "Frozen") return fetch_frozen_salaries(frm, row.payroll_employee);
+		return open_single_payroll_revision(frm, {company, employee:row.employee});
+	});
+	dialog.show();
 }
 
 async function show_company_payroll_entries(frm) {
@@ -457,7 +513,7 @@ async function open_payroll_revision(frm) {
 	dialog.show();
 }
 
-function open_single_payroll_revision(frm) {
+async function open_single_payroll_revision(frm, payment) {
 	const escape = value => frappe.utils.escape_html(String(value ?? ""));
 	const call = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
 		{payroll_run: frm.doc.name, ...args});
@@ -491,6 +547,11 @@ function open_single_payroll_revision(frm) {
 		choose.set_df_property("person", "options", ["", ...rows.map(r =>
 			({value: r.employee, label: r.employee_name + " · " + r.employee}))]);
 	}
+	if (payment) {
+		const data = await call("load_employee", payment);
+		if (data.added) return frappe.msgprint(__("Check whether the employee is already in this payroll."));
+		return edit(data);
+	}
 	choose.show();
 	refresh_people();
 
@@ -512,7 +573,7 @@ function open_single_payroll_revision(frm) {
 				{fieldname: "posting_date", fieldtype: "Date", label: __("Adjustment Posting Date"), reqd: 1, default: data.drafts?.[0]?.posting_date || frappe.datetime.get_today()},
 				{fieldtype: "Column Break"},
 				{fieldname: "instruction", fieldtype: "Select", label: __("Payment Instruction"), reqd: 1,
-					options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Freeze Amount", "Remove"])]},
+					default: payment ? "Pay Now" : "", options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Freeze Amount", "Remove"])]},
 				{fieldname: "frozen_amount", fieldtype: "Currency", precision: 2, label: __("Frozen Amount"),
 					description: __("Reserve this amount from the selected allocation and prepare the remaining balance for payment."),
 					depends_on: "eval:doc.instruction=='Freeze Amount'"},
@@ -566,10 +627,10 @@ function open_single_payroll_revision(frm) {
 	}
 }
 
-async function fetch_frozen_salaries(frm) {
+async function fetch_frozen_salaries(frm, employee) {
 	const api = "accounting_custom.accounting.salary_freeze.";
 	const payroll_run = frm.doc.name;
-	const rows = await frappe.xcall(api + "fetch", {payroll_run});
+	const rows = (await frappe.xcall(api + "fetch", {payroll_run})).filter(r => !employee || r.payroll_employee === employee);
 	if (!rows.length) return frappe.msgprint(__("No frozen salaries remain on this payroll."));
 	const escape = value => frappe.utils.escape_html(String(value ?? ""));
 	const dialog = new frappe.ui.Dialog({

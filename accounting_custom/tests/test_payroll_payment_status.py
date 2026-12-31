@@ -27,3 +27,13 @@ class TestSettlement(TestCase):
 		self.assertEqual((stats["paid"], stats["unpaid"], stats["missing"]), (2, 0, 0))
 		del self.salaries["P", "B"]
 		self.assertEqual(summarize(self.rows, self.salaries, payments, set())["C"]["missing"], 1)
+
+	def test_unpaid_details_match_company_and_employee_draft(self):
+		drafts = {("P", "B"): ["JV2"]}
+		stats = summarize(self.rows, self.salaries,
+			{("P", "A"): (100, False), ("P", "B"): (40, True)}, {("P", "B")}, drafts)["C"]
+		self.assertEqual(len(stats["details"]), 1)
+		row = stats["details"][0]
+		self.assertEqual((row["payroll_employee"], row["drafts"], row["state"]), ("B", ["JV2"], "Frozen"))
+		self.assertEqual(row["balance"], 60)
+		self.assertEqual(stats["outstanding"], row["balance"])
