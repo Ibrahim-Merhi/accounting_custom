@@ -306,7 +306,158 @@ function print_payslips(frm, format) {
 	window.open(url, "_blank");
 }
 
-function open_payroll_revision(frm) {
+async function open_payroll_revision(frm) {
+	const esc = value => frappe.utils.escape_html(String(value ?? ""));
+	const api = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
+		{payroll_run: frm.doc.name, ...args});
+	const defaults = await api("batch_defaults", {});
+	const people = (frm.doc.employees || []).filter(r => r.status !== "Remove").map(r => {
+		const totals = defaults.totals?.[r.salary_slip];
+		return totals ? {...r, gross_salary:totals[0], deductions:totals[1]} : r;
+	});
+	const options = ["", "Pay Now", "Freeze", "Freeze Amount", "Defer", "Remove"]
+		.map(v => `<option value="${v}">${v ? esc(__(v)) : "—"}</option>`).join("");
+	const companies = [...new Set(people.map(r => r.company))];
+	const headers = labels => labels.map(v => `<th class="text-nowrap bg-light" scope="col">${esc(__(v))}</th>`).join("");
+	const input = (key, label, value = "", type = "text") =>
+		`<input class="form-control input-sm" aria-label="${esc(__(label))}" data-key="${key}" type="${type}"
+			${type === "number" ? 'min="0" step="0.01" style="width:108px"' : 'style="min-width:150px"'} value="${esc(value)}">`;
+	const instruction = `<select aria-label="${esc(__("Payment Instruction"))}" class="form-control" style="min-width:135px" data-key="instruction">${options}</select>`;
+	const rows = people.map((r, i) => {
+		const allocations = (frm.doc.allocation_summary || []).filter(a => a.company === r.company && a.payroll_employee === r.payroll_employee);
+		return `<tr data-index="${i}">
+			<td><input type="checkbox" aria-label="${esc(r.employee)}"></td>
+			<td class="person"><strong>${esc(r.employee_name)}</strong><br><small>${esc(r.employee)} · ${esc(r.company)}</small></td>
+			<td>${instruction}</td>
+			<td>${input("gross", "Revised Gross", r.gross_salary, "number")}</td>
+			<td>${input("deductions", "Revised Deductions", r.deductions || 0, "number")}</td>
+			<td>${input("reason", "Revision Reason")}</td>
+			<td>${input("due_date", "Release Date", "", "date")}${input("frozen_amount", "Frozen Amount", "", "number")}</td>
+			<td><select class="form-control" style="width:235px" data-key="allocation" aria-label="${esc(__("Allocation"))}">
+			${allocations.map((a, n) => `<option value="${n}">${esc([a.component,a.cost_center,a.account,a.amount].join(" · "))}</option>`).join("")}</select></td>
+		</tr>`;
+	}).join("");
+	const dialog = new frappe.ui.Dialog({
+		title: __("Revise Payroll"), size: "extra-large",
+		fields: [{fieldtype:"HTML", fieldname:"sheet"}],
+		secondary_action_label: __("Single / Add Employee"),
+		secondary_action() { dialog.hide(); open_single_payroll_revision(frm); },
+		primary_action_label: __("Preview Financial Differences"),
+		async primary_action() {
+			const changes = [];
+			for (const tr of selected()) {
+				const r = people[tr.dataset.index];
+				const row = {version:defaults.version, employee:r.employee, company:r.company, posting_date:root.find(".posting").val()};
+				for (const el of tr.querySelectorAll("[data-key]:enabled")) row[el.dataset.key] = el.value.trim();
+				if (!row.instruction || !row.reason || !row.gross || !row.deductions || !row.posting_date) {
+					return frappe.msgprint(__("Enter the posting date, instruction, gross, deductions and reason for each selected employee.") + " " + esc(r.employee));
+				}
+				changes.push(row);
+			}
+			if (!changes.length) return frappe.msgprint(__("Select at least one employee."));
+			dialog.disable_primary_action();
+			try {
+				const plans = await api("preview_batch", {changes});
+				const preview = plans.map(p => {
+					const amount = v => esc(format_currency(v, p.currency, 2));
+					return `<tr><td>${esc(p.employee_name)} · ${esc(p.employee)}<br>${esc(p.company)}</td>
+						<td>${esc(__(p.instruction))} ${esc(p.due_date)}<br>${esc(p.reason)}</td>
+						<td>${amount(p.previous_gross)} → ${amount(p.revised_gross)}</td>
+						<td>${amount(p.previous_deductions)} → ${amount(p.revised_deductions)}</td>
+						<td>${amount(p.net_salary)}</td><td>${amount(p.paid)}</td><td>${amount(p.instruction === "Freeze" ? Math.max(0,p.net_salary-p.paid) : p.frozen_amount || 0)}</td>
+						<td>${amount(p.release_amount)}<br>${esc(p.payment_account)}</td><td>${amount(p.recovery)}</td>
+						<td>${esc(p.component)} · ${esc(p.cost_center)}</td></tr>`;
+				}).join("");
+				const confirm = new frappe.ui.Dialog({
+					title: __("Confirm Payroll Revision") + " (" + plans.length + ")", size:"extra-large",
+					fields:[{fieldtype:"HTML", options:`<p>${esc(__("Adjustment Posting Date"))} · ${esc(changes[0].posting_date)}</p>
+						<div style="overflow:auto;max-height:55vh"><table class="table table-bordered"><thead style="position:sticky;top:0"><tr>
+						${headers(["Employee","Payment Instruction","Gross Salary","Deductions","Net Salary","Already Paid","Frozen Amount","Bank Entry Draft","Recovery","Allocation"])}
+						</tr></thead><tbody>${preview}</tbody></table></div>`}],
+					primary_action_label: __("Apply Payroll Revision"),
+					async primary_action() {
+						confirm.disable_primary_action();
+						try {
+							const results = await api("apply_batch", {changes, tokens:plans.map(p => p.token)});
+							confirm.hide();
+							dialog.hide();
+							frappe.show_alert({message: __("Payroll Revision Applied") + " (" + results.length + ")", indicator:"green"});
+							await frm.reload_doc();
+						} finally { confirm.enable_primary_action(); }
+					},
+				});
+				confirm.show();
+			} finally { dialog.enable_primary_action(); }
+		},
+	});
+	const root = dialog.fields_dict.sheet.$wrapper;
+	root.html(`<style>
+		.mcpr-edit td { vertical-align:middle; padding:6px; }
+		.mcpr-edit .person { position:sticky; inset-inline-start:0; min-width:195px; background:var(--card-bg); }
+		.mcpr-edit tr.active-row td { background:var(--control-bg); }
+		.mcpr-edit thead { position:sticky; top:0; z-index:2; }
+	</style>
+	<div class="d-flex flex-wrap align-items-center mb-3" style="gap:10px">
+		<input class="form-control search" style="width:200px" placeholder="${esc(__("Search employees"))}">
+		<select class="form-control company" style="width:200px"><option value="">${esc(__("All Companies"))}</option>
+		${companies.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+		<label class="mb-0">${esc(__("Adjustment Posting Date"))} <input class="posting" type="date" value="${frappe.datetime.get_today()}"></label>
+		<strong class="count"></strong>
+	</div>
+	<div class="bulk d-flex flex-wrap align-items-center mb-3" style="gap:8px">
+		<div>${instruction}</div><div>${input("reason","Revision Reason")}</div><div>${input("due_date","Release Date","","date")}</div>
+		<button type="button" class="btn btn-default fill">${esc(__("Apply to selected rows"))}</button>
+	</div>
+	<div style="max-height:52vh;overflow:auto"><table class="mcpr-edit table table-bordered mb-0">
+	<thead><tr><th class="bg-light"><input type="checkbox" class="all" title="${esc(__("Select visible rows"))}"></th>
+	${headers(["Employee","Payment Instruction","Revised Gross","Revised Deductions","Revision Reason","Release Date / Frozen Amount","Allocation"])}</tr></thead>
+	<tbody>${rows}</tbody></table></div>`);
+	const body = root.find("tbody tr");
+	const selected = () => body.filter(":has(:checked[type=checkbox])").get();
+	const visible = () => body.filter((_, tr) => !tr.hidden);
+	function update() {
+		const checked = body.find("input:checked");
+		body.removeClass("active-row");
+		checked.closest("tr").addClass("active-row");
+		const shown = visible();
+		const n = shown.find("input:checked").length;
+		root.find(".all").prop("checked", !!n && n === shown.length).prop("indeterminate", n > 0 && n < shown.length);
+		root.find(".count").text(__("Selected") + " · " + checked.length);
+	}
+	function toggle(tr) {
+		const mode = tr.find('[data-key="instruction"]').val();
+		for (const [key, show] of [["due_date",mode==="Defer"],["frozen_amount",mode==="Freeze Amount"]])
+			tr.find('[data-key="'+key+'"]').toggle(show).prop("disabled", !show);
+	}
+	root.find('.bulk [data-key="reason"]').attr("placeholder", __("Revision Reason"));
+	body.each((_,tr) => toggle($(tr)));
+	root.on("input change", ".search,.company", () => {
+		const company = root.find(".company").val(), q = root.find(".search").val().trim().toLowerCase();
+		body.each((i,tr) => { const r=people[i]; tr.hidden = !!((company && company!==r.company) || !(r.employee_name+" "+r.employee).toLowerCase().includes(q)); });
+		update();
+	});
+	root.on("change", ".all", e => {visible().find(":checkbox").prop("checked",e.target.checked); update();});
+	root.on("change", "tbody :checkbox", update);
+	root.on("input change", "tbody [data-key]", e => {
+		const tr = $(e.target).closest("tr");
+		tr.find(":checkbox").prop("checked",true);
+		toggle(tr);
+		update();
+	});
+	root.on("click",".fill", () => {
+		if (!selected().length) return frappe.msgprint(__("Select at least one employee."));
+		for (const tr of selected()) {
+			root.find(".bulk [data-key]").each((_,el) => {
+				if (el.value) $(tr).find('[data-key="'+el.dataset.key+'"]').val(el.value);
+			});
+			toggle($(tr));
+		}
+	});
+	update();
+	dialog.show();
+}
+
+function open_single_payroll_revision(frm) {
 	const escape = value => frappe.utils.escape_html(String(value ?? ""));
 	const call = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
 		{payroll_run: frm.doc.name, ...args});

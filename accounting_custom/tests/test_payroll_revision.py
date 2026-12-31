@@ -95,3 +95,27 @@ class TestPayrollRevision(TestCase):
 		_refresh_totals(slip)
 		self.assertEqual(get_all.call_args_list[0].kwargs["filters"]["end_date"], ["<", slip.start_date])
 		self.assertEqual((slip.year_to_date, slip.month_to_date, slip.earnings[0].year_to_date), (640, 450, 700))
+
+	@patch.object(rev, "_plan")
+	def test_duplicate_batch_employee_is_blocked(self, plan):
+		row = frappe._dict(employee="A", company="C")
+		with self.assertRaises(frappe.ValidationError):
+			rev._batch_plans(frappe._dict(employees=[row]), [row, row])
+
+	@patch.object(rev, "_apply_plan")
+	@patch.object(rev, "_batch_plans")
+	@patch.object(rev, "_run")
+	def test_stale_batch_never_writes(self, run, plans, apply):
+		plans.return_value = [frappe._dict(token="first"), frappe._dict(token="changed")]
+		with self.assertRaises(frappe.ValidationError):
+			rev.apply_batch("run", [], ["first", "old"])
+		apply.assert_not_called()
+
+	@patch.object(rev, "_apply_plan")
+	@patch.object(rev, "_batch_plans")
+	@patch.object(rev, "_run")
+	def test_batch_funds_shared_draft_first_and_saves_run_once(self, run, plans, apply):
+		plans.return_value = [frappe._dict(token=str(i), release_amount=i%2) for i in range(20)]
+		rev.apply_batch("run", [], [p.token for p in plans.return_value])
+		self.assertEqual([c.args[1].release_amount for c in apply.call_args_list], [1]*10 + [0]*10)
+		run.return_value.save.assert_called_once()

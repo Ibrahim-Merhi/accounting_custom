@@ -371,7 +371,7 @@ def _bank(entry, p):
 		entry.save()
 
 
-def _record(run, entry, p):
+def _record(run, entry, p, save_run=True):
 	row = next(r for r in run.employees if r.payroll_employee == p.payroll_employee and r.company == p.company)
 	row.update(dict(gross_salary=p.revised_gross, deductions=p.revised_deductions, net_salary=p.net_salary,
 		previously_paid=p.paid, pay_this_run=p.release_amount, deferred_amount=max(0, p.net_salary-p.paid-p.release_amount),
@@ -395,7 +395,8 @@ def _record(run, entry, p):
 	company.employee_count = len(people)
 	company.gross_salary = sum(r.gross_salary for r in people)
 	run.flags.ignore_validate_update_after_submit = True
-	run.save()
+	if save_run:
+		run.save()
 	log = frappe.new_doc(REV)
 	for field in log.meta.fields:
 		if field.fieldname in p:
@@ -416,12 +417,69 @@ def apply_revision(payroll_run, changes, token):
 	p = _plan(run, frappe._dict(frappe.parse_json(changes)))
 	if not token or token != p.token:
 		frappe.throw(_("Payroll or payment details changed. Preview again."))
+	return _apply_plan(run, p)
+
+
+def _apply_plan(run, p, save_run=True):
 	entry = _add_employee(run, p) if p.added else frappe.get_doc("Payroll Entry", p.payroll_entry)
 	from accounting_custom.accounting.payroll_slip_sync import synchronize
 	synchronize(entry, p)
 	_adjust(entry, p)
 	_bank(entry, p)
-	return _record(run, entry, p)
+	return _record(run, entry, p, save_run=save_run)
+
+
+@frappe.whitelist()
+def batch_defaults(payroll_run):
+	run = _run(payroll_run)
+	names = [r.salary_slip for r in run.employees if r.salary_slip]
+	if not names:
+		return {}
+	totals = {r.name: [r.gross_pay, r.total_deduction] for r in frappe.get_all("Salary Slip",
+		filters={"name": ["in", names], "docstatus": 1}, fields=["name", "gross_pay", "total_deduction"])}
+	for r in frappe.get_all(REV, filters={"salary_slip": ["in", names], "docstatus": 1},
+			fields=["salary_slip", "revised_gross", "revised_deductions"], order_by="creation asc"):
+		totals[r.salary_slip] = [r.revised_gross, r.revised_deductions]
+	return dict(version=str(run.modified), totals=totals)
+
+
+def _batch_plans(run, changes):
+	rows = frappe.parse_json(changes)
+	if not isinstance(rows, list) or not rows:
+		frappe.throw(_("Select at least one employee."))
+	available = {(r.employee, r.company) for r in run.employees}
+	plans = []
+	for index, row in enumerate(rows, 1):
+		if not isinstance(row, dict) or (row.get("employee"), row.get("company")) not in available:
+			frappe.throw(_("Row {0}: select an existing employee and company only once.").format(index))
+		if row.get("version") and row["version"] != str(run.modified):
+			frappe.throw(_("Payroll changed. Reopen Revise Payroll."))
+		available.remove((row["employee"], row["company"]))
+		try:
+			plans.append(_plan(run, frappe._dict(row)))
+		except frappe.ValidationError as exc:
+			frappe.throw(_("Row {0} ({1}): {2}").format(index, frappe.utils.escape_html(row["employee"]), exc))
+	return plans
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_batch(payroll_run, changes):
+	return _batch_plans(_run(payroll_run), changes)
+
+
+@frappe.whitelist(methods=["POST"])
+def apply_batch(payroll_run, changes, tokens):
+	run = _run(payroll_run)
+	# Validate the entire snapshot before any shared draft or run is modified.
+	plans = _batch_plans(run, changes)
+	if frappe.parse_json(tokens) != [p.token for p in plans]:
+		frappe.throw(_("Payroll or payment details changed. Preview again."))
+	# Fund the draft first so removing other employees cannot delete it mid-batch.
+	results = []
+	for plan in sorted(plans, key=lambda p: not p.release_amount):
+		results.append(_apply_plan(run, plan, save_run=False))
+	run.save()
+	return results
 
 
 def revised_outstanding(entry, rows):

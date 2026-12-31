@@ -2,9 +2,9 @@
 
 Completion automatically prepares Bank Entry drafts for released amounts. Treasury submission confirms actual payment. No transfer is initiated by payroll.
 
-Use **Actions → Revise Payroll** on a completed, submitted Multi Company Payroll Run. An Accounts Manager or System Manager must also have access to the run and relevant company documents. Apply one employee and company at a time. For a split salary repeat for the other affected companies.
+Use **Actions → Revise Payroll** on a completed, submitted Multi Company Payroll Run. An Accounts Manager or System Manager must also have access to the run and relevant company documents. Each row represents one employee and company. Select multiple rows or edit a cell to select its row. The header checkbox selects visible rows only. Filtering keeps previous selections. Apply a common instruction, release date or reason with **Apply to selected rows**. Preview all selected rows together and confirm once. A failed validation stops the batch.
 
-Select the employee or check **Add missing employee**. A missing employee must already have a payroll identity, an effective salary profile and an applicable salary structure. The company must be in the run. The preview uses the period profile and scheduled advances. If actual HRMS calculations differ, the transaction stops.
+For an individual payment account override or to add an employee, choose **Single / Add Employee**. Select the employee or check **Add missing employee**. A missing employee must already have a payroll identity, an effective salary profile and an applicable salary structure. The company must be in the run. The preview uses the period profile and scheduled advances. If actual HRMS calculations differ, the transaction stops.
 
 Enter the revised **totals**, including existing deductions. Choose the salary allocation to receive the difference. Changes apply to this payroll period only. A change spanning several expense allocations needs a revision for each allocation. The workflow handles manual payroll deductions against the salary expense. It does not change the advance schedule or statutory deductions. Removal requires reconciled earnings and no deductions.
 
