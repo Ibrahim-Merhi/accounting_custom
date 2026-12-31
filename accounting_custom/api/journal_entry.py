@@ -25,3 +25,32 @@ def get_linked_vouchers(journal_entry: str):
 		)
 		vouchers.extend({"doctype": doctype, "name": name} for name in names)
 	return vouchers
+
+
+@frappe.whitelist()
+def get_payroll_net(journal_entry: str):
+	"""Read current salary net for the accrual, excluding payments and adjustments."""
+	journal = frappe.get_doc("Journal Entry", journal_entry)
+	journal.check_permission("read")
+	if journal.docstatus != 1 or journal.voucher_type != "Journal Entry":
+		return None
+	entries = {r.reference_name for r in journal.accounts
+		if r.reference_type == "Payroll Entry" and r.reference_name}
+	if not entries:
+		return None
+	# A restricted list of payroll entries would produce a misleading subtotal.
+	visible = frappe.get_list("Payroll Entry", filters={
+		"name": ["in", sorted(entries)], "company": journal.company, "docstatus": 1,
+	}, pluck="name", limit_page_length=0) if frappe.has_permission("Payroll Entry", "read") else []
+	if set(visible) != entries:
+		return None
+	rows = frappe.get_all("Salary Slip", filters={
+		"company": journal.company, "payroll_entry": ["in", sorted(entries)], "docstatus": 1,
+	}, fields=["payroll_entry", "journal_entry", "currency", "sum(net_pay) as net"],
+		group_by="payroll_entry, journal_entry, currency", order_by="payroll_entry")
+	if not rows or {r.payroll_entry for r in rows} != entries:
+		return None
+	if any(r.journal_entry != journal.name or not r.currency or r.currency != rows[0].currency
+			or r.net is None for r in rows):
+		return None
+	return {"currency": rows[0].currency, "net": sum(r.net for r in rows)}

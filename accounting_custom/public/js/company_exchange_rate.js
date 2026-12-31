@@ -28,6 +28,7 @@ frappe.ui.form.on("Journal Entry", {
 		enable_wide_journal_grid(frm);
 		show_more_journal_rows(frm);
 		add_payroll_journal_actions(frm);
+		show_payroll_net(frm);
 		show_linked_journal_vouchers(frm);
 		if (frm.is_new()) return set_all_journal_exchange_rates(frm);
 	},
@@ -63,6 +64,23 @@ async function show_linked_journal_vouchers(frm) {
 		}).appendTo(value);
 	}
 	frm.toggle_display(fieldname, true);
+}
+
+async function show_payroll_net(frm) {
+	const journal = frm.doc;
+	const anchor = frm.fields_dict.total_credit?.$wrapper;
+	if (!anchor) return;
+	anchor.siblings(".payroll-net-salary").remove();
+	if (journal.docstatus !== 1 || journal.voucher_type !== "Journal Entry" ||
+		!journal.accounts?.some(r => r.reference_type === "Payroll Entry" && r.reference_name)) return;
+
+	const result = await frappe.xcall("accounting_custom.api.journal_entry.get_payroll_net",
+		{journal_entry: journal.name});
+	if (frm.doc !== journal || !result) return;
+	anchor.siblings(".payroll-net-salary").remove();
+	const block = $("<div>", {class: "payroll-net-salary form-group"}).insertAfter(anchor);
+	$("<label>", {class: "control-label", text: __("Net Salary")}).appendTo(block);
+	$("<div>", {class: "control-value like-disabled-input", text: format_currency(result.net, result.currency, 2)}).appendTo(block);
 }
 
 function add_payroll_journal_actions(frm) {
