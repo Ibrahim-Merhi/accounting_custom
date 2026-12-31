@@ -523,7 +523,7 @@ function show_payment_payslips(frm, journals, selection = [], initialLayout) {
 	}
 	frame.on("load", () => {
 		const cards = Array.from(frame[0].contentDocument?.querySelectorAll(".batch-grid .ps") || []);
-		const overflow = cards.some(card => card.classList.contains("ps-installment") && card.scrollHeight > card.clientHeight + 1);
+		const overflow = cards.some(card => card.scrollHeight > card.clientHeight + 1 || card.scrollWidth > card.clientWidth + 1);
 		const incomplete = selection.length > 0 && selection.length !== cards.length;
 		warning.text(incomplete ? __("Some selected payslips could not be loaded.") :
 			__("Payment history exceeds the available space. Choose fewer payslips per A4.")).toggle(overflow || incomplete);

@@ -740,46 +740,65 @@ def _individual_payslip_html():
 	return PAYSLIP_CSS + "{% set slip = doc %}" + PAYSLIP_CARD
 
 
+PAYSLIP_FIT = r"""
+<script>
+(function () {
+	function fit() {
+		const cards = Array.from(document.querySelectorAll(".batch-grid > .ps"));
+		const limits = cards.map(() => [6, 42]);
+		// Measure all cards together per pass, after wrapping Arabic text at print width.
+		for (let pass = 0; pass < 9; pass++) {
+			cards.forEach((card, i) => {
+				const [low, high] = limits[i];
+				card.style.fontSize = (low + high) / 2 + "px";
+			});
+			cards.forEach((card, i) => {
+				const [low, high] = limits[i];
+				const fits = card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth;
+				limits[i][fits ? 0 : 1] = (low + high) / 2;
+			});
+		}
+		cards.forEach((card, i) => card.style.fontSize = limits[i][0] + "px");
+	}
+	fit();
+	if (document.fonts) document.fonts.ready.then(fit);
+	window.addEventListener("beforeprint", fit);
+})();
+</script>
+"""
+
+
 def _batch_payslip_html(per_page):
 	columns = 1 if per_page == 1 else 2
 	rows = 1 if per_page == 1 else per_page // 2
-	gap = "0" if per_page == 1 else ("6mm" if per_page == 6 else "8mm")
-	if per_page == 1:
-		card_css = ""
-	elif per_page == 4:
-		card_css = """
-.batch-grid .ps{height:100%;font-size:13px;display:flex;flex-direction:column}
-.batch-grid .ps-head{padding:12px 14px;border-bottom-width:3px}.batch-grid .ps-title{font-size:24px}.batch-grid .ps-period{font-size:12px;line-height:1.5}.batch-grid .ps-person{padding:10px 14px;gap:9px}.batch-grid .ps-label{font-size:11px}.batch-grid .ps-value{font-size:14px}.batch-grid .ps-body{padding:10px 12px;flex:1;display:flex;flex-direction:column;gap:8px}.batch-grid .ps-columns{gap:9px}.batch-grid .ps-box-title{padding:7px 8px;font-size:13px}.batch-grid .ps-row{padding:6px 8px;font-size:12px}.batch-grid .ps-reasons{margin-top:0;font-size:10px;padding:6px 8px}.batch-grid .ps-net{margin-top:0;padding:9px 10px;font-size:15px}.batch-grid .ps-declaration{margin-top:0;padding:8px;font-size:11px;line-height:1.5}.batch-grid .ps-sign{margin-top:auto;gap:18px;font-size:12px}.batch-grid .ps-sign div{padding-top:22px}.batch-grid .ps-foot{padding:5px 10px;font-size:9px}
-.batch-grid .ps-installment{line-height:1.15}
-.batch-grid .ps-installment .ps-head{padding:4px 9px}
-.batch-grid .ps-installment .ps-title{font-size:19px}
-.batch-grid .ps-installment .ps-period{font-size:10px}
-.batch-grid .ps-installment .ps-reasons{padding:3px 6px;line-height:1.2}
-.batch-grid .ps-installment .ps-value{font-size:12px}
-.batch-grid .ps-installment .ps-person{padding:5px 10px}
-.batch-grid .ps-installment .ps-body{padding:6px 9px;gap:4px;line-height:1.15}
-.batch-grid .ps-installment .ps-box-title{padding:4px;font-size:11px}
-.batch-grid .ps-installment .ps-row{padding:2px 4px;font-size:10px}
-.batch-grid .ps-installment .ps-net{padding:4px 6px;font-size:12px}
-.batch-grid .ps-installment .ps-declaration{padding:4px 6px;font-size:10px;line-height:1.3}
-.batch-grid .ps-installment .ps-sign div{padding-top:14px}
-"""
-	else:
-		card_css = """
-.batch-grid .ps{height:100%;font-size:8px;display:flex;flex-direction:column}
-.batch-grid .ps-head{padding:7px 9px;border-bottom-width:2px}.batch-grid .ps-title{font-size:14px}.batch-grid .ps-period{font-size:8px}.batch-grid .ps-person{padding:6px 9px;gap:5px}.batch-grid .ps-label{font-size:7px}.batch-grid .ps-value{font-size:9px}.batch-grid .ps-body{padding:6px 9px;flex:1;display:flex;flex-direction:column}.batch-grid .ps-columns{gap:6px}.batch-grid .ps-box-title{padding:3px 5px;font-size:8px}.batch-grid .ps-row{padding:2px 5px;font-size:7.5px}.batch-grid .ps-reasons{margin-top:4px;padding:3px 5px;font-size:6.5px;line-height:1.2}.batch-grid .ps-net{margin-top:5px;padding:4px 6px;font-size:9px}.batch-grid .ps-declaration{margin-top:5px;padding:3px 5px;font-size:7px;line-height:1.35}.batch-grid .ps-sign{margin-top:auto;gap:12px;font-size:7px}.batch-grid .ps-sign div{padding-top:10px}.batch-grid .ps-foot{padding:2px 8px;font-size:6px}
-.batch-grid .ps-installment{line-height:1.15}
-.batch-grid .ps-installment .ps-head,.batch-grid .ps-installment .ps-person{padding:3px 7px}
-.batch-grid .ps-installment .ps-body{padding:3px 6px;line-height:1.12}
-.batch-grid .ps-installment .ps-box-title,.batch-grid .ps-installment .ps-row{padding:1px 3px}
-.batch-grid .ps-installment .ps-net,.batch-grid .ps-installment .ps-declaration{margin-top:3px;padding:2px 4px}
-"""
+	size = {1: 19, 4: 11, 6: 8}[per_page]
 	layout_css = f"""
-.batch-grid{{display:grid;grid-template-columns:repeat({columns},1fr);grid-template-rows:repeat({rows},1fr);gap:{gap};height:280mm;page-break-after:always;break-after:page}}
-.batch-grid:last-of-type{{page-break-after:auto;break-after:auto}}
-.batch-grid>.ps{{min-height:0}}
-{card_css}
-@page{{size:A4 portrait;margin:7mm}}
+@page{{size:A4 portrait;margin:0}}
+.print-format-gutter,.print-format-gutter .print-format{{padding:0!important;margin:0 auto!important;
+	width:209mm!important;max-width:none!important;min-height:0!important;border:0!important}}
+.batch-grid{{box-sizing:border-box;display:grid;width:209mm;height:295mm;padding:9mm;gap:5mm;
+	grid-template-columns:repeat({columns},minmax(0,1fr));grid-template-rows:repeat({rows},minmax(0,1fr));
+	break-inside:avoid;page-break-inside:avoid}}
+.batch-grid + .batch-grid{{page-break-before:always;break-before:page}}
+.batch-grid>.ps{{font-size:{size}px;line-height:1.22;min-width:0;min-height:0;box-sizing:border-box;
+	display:flex;flex-direction:column;overflow-wrap:anywhere}}
+.batch-grid .ps>*,.batch-grid .ps-body>*{{flex-shrink:0}}
+.batch-grid .ps-head{{padding:.45em .7em;border-bottom-width:2px;gap:.4em}}
+.batch-grid .ps-title{{font-size:1.38em}}
+.batch-grid .ps-period{{font-size:.78em;line-height:1.4}}
+.batch-grid .ps-person{{padding:.4em .7em;gap:.5em;grid-template-columns:1.4fr 1fr}}
+.batch-grid .ps-label{{font-size:.78em;margin-bottom:.15em}}
+.batch-grid .ps-value{{font-size:1em}}
+.batch-grid .ps-body{{padding:.45em .65em;flex:1 0 auto;display:flex;flex-direction:column;justify-content:space-between;gap:.4em}}
+.batch-grid .ps-columns{{gap:.5em;grid-template-columns:repeat(2,minmax(0,1fr))}}
+.batch-grid .ps-box-title{{padding:.33em;font-size:.88em}}
+.batch-grid .ps-row{{padding:.24em .38em;gap:.25em;font-size:.88em}}
+.batch-grid .ps-reasons,.batch-grid .ps-declaration{{margin:0;padding:.4em .55em;font-size:.84em;line-height:1.4}}
+.batch-grid .ps-net{{margin:0;padding:.36em .48em;gap:.4em;font-size:1.04em}}
+.batch-grid .ps-sign{{margin-top:0;gap:1.5em;padding-top:6mm;font-size:.85em}}
+.batch-grid .ps-sign div{{padding-top:.35em}}
+.batch-grid .ps-foot{{font-size:.7em;padding:.32em .5em}}
+@media print{{html,body{{margin:0!important;padding:0!important}}.action-banner{{display:none!important}}}}
 """
 	return PAYSLIP_CSS + f"""
 <style>
@@ -790,7 +809,7 @@ def _batch_payslip_html(per_page):
  {{% set payslip_name = frappe.db.get_value("Employee Consolidated Payslip", {{"employee": employee, "start_date": doc.start_date, "end_date": doc.end_date}}, "name") %}}
  {{% if payslip_name %}}{{% set slip = frappe.get_doc("Employee Consolidated Payslip", payslip_name) %}}{PAYSLIP_CARD.replace("payslip_payment(slip)", "payslip_payment(slip, journal)")}{{% endif %}}
  {{% if loop.index % {per_page} == 0 or loop.last %}}</div>{{% endif %}}
-{{% endfor %}}"""
+{{% endfor %}}{PAYSLIP_FIT}"""
 
 
 def ensure_consolidated_payslip_print_format():
