@@ -81,6 +81,8 @@ class MultiCompanyPayrollRun(Document):
 		if self.docstatus != 1:
 			frappe.throw(_("Submit the payroll run before rebuilding its accounting entries."))
 
+		if frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
+			frappe.throw(_("Use Revise Payroll for runs with existing revisions."))
 		entry_names = sorted({
 			entry_name
 			for company_row in self.companies
@@ -166,6 +168,10 @@ class MultiCompanyPayrollRun(Document):
 			"rebuilt_entries": rebuilt_entries,
 			"skipped_entries": skipped_entries,
 		}
+
+	def before_cancel(self):
+		if frappe.db.exists("Payroll Run Revision", {"payroll_run": self.name}):
+			frappe.throw(_("Use a correcting revision for a revised payroll."))
 
 	def on_cancel(self):
 		processed = set()
@@ -318,6 +324,8 @@ class MultiCompanyPayrollRun(Document):
 		self.set("employees", [])
 		self.set("allocation_summary", [])
 		groups, people = {}, {}
+		revised = {r.salary_slip for r in frappe.get_all("Payroll Run Revision",
+			filters={"docstatus": 1}, fields=["salary_slip"])}
 		for profile in frappe.get_all("Employee Salary Profile", pluck="name"):
 			# Monthly payroll uses the salary that is effective on the first day of
 			# the period. A later revision naturally applies from the next month.
@@ -343,6 +351,9 @@ class MultiCompanyPayrollRun(Document):
 				if company_departure and getdate(company_departure) < period_start:
 					continue
 				slip = self._existing_salary_slip(payroll_employee)
+				if slip and slip.name in revised:
+					# Revised slips must be released through the owning run to avoid a second payment plan.
+					continue
 				entry = slip.payroll_entry if slip else ""
 				key = (rev.employee, alloc.company, payroll_employee, entry)
 				person = people.setdefault(key, {"name": rev.employee_name, "gross": 0, "slip": slip})

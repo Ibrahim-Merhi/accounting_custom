@@ -30,6 +30,11 @@ frappe.ui.form.on("Multi Company Payroll Run", {
 			frm.add_custom_button(__("Get Employees"), () => frm.call({doc:frm.doc,method:"get_employees",freeze:true,freeze_message:__("Loading employees and salary allocations...")}).then(()=>frm.reload_doc()));
 		}
 		if (frm.doc.docstatus===1) {
+			if (frm.doc.status === "Completed" && ["Accounts Manager", "System Manager"].some(role => frappe.user_roles.includes(role))) {
+				frm.add_custom_button(__("Revise Payroll"), () => open_payroll_revision(frm), __("Actions"));
+				frm.add_custom_button(__("Revision History"), () =>
+					frappe.set_route("List", "Payroll Run Revision", {payroll_run: frm.doc.name}), __("Actions"));
+			}
 			frm.add_custom_button(__("Rebuild Accounting & Payments"), () => {
 				frappe.confirm(
 					__("This will replace draft payroll Journal Entries and regenerate payment allocations. Continue?"),
@@ -137,12 +142,12 @@ async function company_processing_steps(frm) {
 	const details = new Map(metadata.map((row) => [row.name, row]));
 	const journals = await frappe.db.get_list("Journal Entry", {
 		filters: {custom_multi_company_payroll_run: frm.doc.name, voucher_type: "Bank Entry", docstatus: ["<", 2]},
-		fields: ["name", "company", "docstatus"], limit: entries.length,
+		fields: ["name", "company", "docstatus"], order_by: "creation desc", limit: 0,
 	});
 	const bank_by_company = new Map();
 	journals.forEach((journal) => {
 		const existing = bank_by_company.get(journal.company);
-		if (!existing || journal.docstatus > existing.docstatus) bank_by_company.set(journal.company, journal);
+		if (!existing || journal.docstatus < existing.docstatus) bank_by_company.set(journal.company, journal);
 	});
 	details.forEach((detail) => { detail.bank_entry = bank_by_company.get(detail.company); });
 	const companies = new Map();
@@ -183,12 +188,18 @@ async function render_company_summary(frm) {
 	});
 	(frm.doc.employees || []).forEach((row) => {
 		if (!summaries.has(row.company)) summaries.set(row.company, {company: row.company, account: "", currency: "", gross: 0, employees: new Set()});
-		summaries.get(row.company).employees.add(row.employee);
+		if (row.status !== "Remove") summaries.get(row.company).employees.add(row.employee);
 	});
 	const rows = steps.map((step) => {
 		const item = summaries.get(step.company);
 		const history = step.prior_entries.length ? `<div class="text-muted small mt-1">${step.prior_entries.length} ${__("earlier payment release(s) kept in history")}</div>` : "";
 		const status = payroll_step_status(step);
+		const pending = (frm.doc.employees || []).filter(r => r.company === step.company &&
+			["Freeze", "Defer", "Recovery"].includes(r.status)).length;
+		if (pending && step.current.bank_entry?.docstatus === 1) {
+			status.label = __("Exceptions to review") + " (" + pending + ")";
+			status.color = "orange";
+		}
 		return `<tr><td><strong>${escape(step.company)}</strong></td><td>${escape(item?.account)}</td><td>${escape(item?.currency)}</td><td class="text-right">${item?.employees.size || 0}</td><td class="text-right">${format_currency(item?.gross || 0, item?.currency, 0)}</td><td><a href="/app/${frappe.router.slug(status.doctype)}/${encodeURIComponent(status.name)}"><strong>${escape(status.name)}</strong></a>${history}</td><td><span class="indicator-pill ${status.color}">${escape(status.label)}</span></td></tr>`;
 	}).join("");
 	frm.fields_dict.company_summary_html.$wrapper.html(`<div class="table-responsive"><table class="table table-bordered"><thead class="bg-light"><tr><th>${__("Company")}</th><th>${__("Payroll Payable Account")}</th><th>${__("Currency")}</th><th class="text-right">${__("Employees")}</th><th class="text-right">${__("Gross Salary")}</th><th>${__("Payroll Entry")}</th><th>${__("Status")}</th></tr></thead><tbody>${rows}</tbody></table></div>`);
@@ -274,4 +285,109 @@ frappe.ui.form.on("Multi Company Payroll Employee", {
 function print_payslips(frm, format) {
 	const url = `/printview?doctype=${encodeURIComponent(frm.doctype)}&name=${encodeURIComponent(frm.docname)}&format=${encodeURIComponent(format)}&no_letterhead=1&trigger_print=1`;
 	window.open(url, "_blank");
+}
+
+function open_payroll_revision(frm) {
+	const escape = value => frappe.utils.escape_html(String(value ?? ""));
+	const call = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
+		{payroll_run: frm.doc.name, ...args});
+	const companies = frm.doc.companies.map(row => row.company);
+	let serial = 0;
+	let choose;
+	choose = new frappe.ui.Dialog({
+		title: __("Revise Payroll"),
+		fields: [
+			{fieldname: "company", fieldtype: "Select", label: __("Company"), options: companies, reqd: 1,
+				onchange: () => { if (!choose) return; choose.set_value("person", ""); refresh_people(); }},
+			{fieldname: "add", fieldtype: "Check", label: __("Add missing employee")},
+			{fieldname: "person", fieldtype: "Select", label: __("Employee"), depends_on: "eval:!doc.add"},
+			{fieldname: "employee", fieldtype: "Link", options: "Employee", label: __("Employee Profile"),
+				depends_on: "eval:doc.add", get_query: () => ({filters: {custom_master_employee: ["is", "not set"]}})},
+		],
+		primary_action_label: __("Continue"),
+		async primary_action(values) {
+			const employee = values.add ? values.employee : values.person;
+			if (!employee) return frappe.msgprint(__("Select an employee."));
+			const request = ++serial;
+			const data = await call("load_employee", {employee, company: values.company});
+			if (request !== serial) return;
+			if (!!data.added !== !!values.add) return frappe.msgprint(__("Check whether the employee is already in this payroll."));
+			choose.hide();
+			edit(data);
+		},
+	});
+	function refresh_people() {
+		const rows = frm.doc.employees.filter(r => r.company === choose.get_value("company"));
+		choose.set_df_property("person", "options", ["", ...rows.map(r =>
+			({value: r.employee, label: r.employee_name + " · " + r.employee}))]);
+	}
+	choose.show();
+	refresh_people();
+
+	function edit(data) {
+		const amount = value => escape(format_currency(value, data.currency, 2));
+		const labels = data.allocations.map((a, index) =>
+			({value: String(index), label: [a.component, a.cost_center, a.account, a.amount].join(" · ")}));
+		const dialog = new frappe.ui.Dialog({
+			title: data.added ? __("Add Employee") : __("Revise Payroll"),
+			size: "large",
+			fields: [
+				{fieldtype: "HTML", options: `<div class="alert alert-info">
+					<strong>${escape(data.employee_name)} (${escape(data.employee)}) · ${escape(data.company)}</strong><br>
+					${__("Already Paid")} <b>${amount(data.paid)}</b> &nbsp; · &nbsp;
+					${__("Protected deductions")} <b>${amount(data.protected)}</b></div>`},
+				{fieldname: "gross", fieldtype: "Currency", precision: 2, label: __("Revised Gross"), default: data.previous_gross},
+				{fieldname: "deductions", fieldtype: "Currency", precision: 2, label: __("Revised Deductions"), default: data.previous_deductions},
+				{fieldname: "allocation", fieldtype: "Select", label: __("Apply salary and deduction differences to"), options: labels, default: "0"},
+				{fieldname: "posting_date", fieldtype: "Date", label: __("Adjustment Posting Date"), reqd: 1, default: data.drafts?.[0]?.posting_date || frappe.datetime.get_today()},
+				{fieldtype: "Column Break"},
+				{fieldname: "instruction", fieldtype: "Select", label: __("Payment Instruction"), reqd: 1,
+					options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Remove"])]},
+				{fieldname: "due_date", fieldtype: "Date", label: __("Release Date"), depends_on: "eval:doc.instruction=='Defer'"},
+				{fieldname: "payment_account", fieldtype: "Link", options: "Account", label: __("Payment Account"),
+					default: data.payment_account, get_query: () => ({filters: {company: data.company, account_type: ["in", ["Bank","Cash"]], is_group: 0, disabled: 0}})},
+				{fieldname: "reason", fieldtype: "Small Text", label: __("Revision Reason"), reqd: 1},
+			],
+			primary_action_label: __("Preview Financial Differences"),
+			async primary_action(values) {
+				const changes = {...values, employee: data.employee, company: data.company};
+				const p = await call("preview", {changes});
+				const rows = [
+					[__("Gross Salary"), p.previous_gross, p.revised_gross],
+					[__("Deductions"), p.previous_deductions, p.revised_deductions],
+					[__("Net Salary"), p.previous_gross - p.previous_deductions, p.net_salary],
+				];
+				const confirmation = new frappe.ui.Dialog({
+					title: __("Confirm Payroll Revision"),
+					fields: [{fieldtype:"HTML", options: `<p><b>${escape(data.employee_name)} (${escape(data.employee)}) · ${escape(data.company)}</b></p>
+						<table class="table table-bordered"><thead><tr><th></th><th>${__("Previous")}</th><th>${__("Revised")}</th></tr></thead>
+						<tbody>${rows.map(([name, old, next]) => `<tr><td>${name}</td><td>${amount(old)}</td><td>${amount(next)}</td></tr>`).join("")}</tbody></table>
+						<p>${escape(p.instruction)} ${escape(p.due_date)} · ${escape(p.payment_account)}</p>
+						<p>${__("Already Paid")} <b>${amount(p.paid)}</b></p>
+						<p>${__("Bank Entry Draft")} <b>${amount(p.release_amount)}</b></p>
+						<p>${__("Recovery")} <b>${amount(p.recovery)}</b></p>
+						<p>${escape(p.reason)}</p>
+						<p class="text-muted">${__("Submitted payments stay unchanged. Any empty payroll draft will be removed.")}</p>`}],
+					primary_action_label: __("Apply Payroll Revision"),
+					async primary_action() {
+						confirmation.disable_primary_action();
+						try {
+							const result = await call("apply_revision", {changes, token: p.token});
+							confirmation.hide();
+							dialog.hide();
+							const links = [["Payroll Run Revision", result.revision], ["Journal Entry", result.adjustment],
+								["Journal Entry", result.bank_draft]].filter(pair => pair[1]);
+							frappe.msgprint({title: __("Payroll Revision Applied"), indicator: "green",
+								message: links.map(([type, name]) => frappe.utils.get_form_link(type, name, true)).join("<br>")});
+							await frm.reload_doc();
+						} finally {
+							confirmation.enable_primary_action();
+						}
+					},
+				});
+				confirmation.show();
+			},
+		});
+		dialog.show();
+	}
 }

@@ -1,0 +1,260 @@
+{
+ "doctype": "DocType",
+ "name": "Payroll Run Revision",
+ "module": "Accounting Custom",
+ "autoname": "PRV-.YYYY.-.#####",
+ "is_submittable": 1,
+ "field_order": [
+  "payroll_run",
+  "employee",
+  "company",
+  "payroll_employee",
+  "payroll_entry",
+  "salary_slip",
+  "instruction",
+  "due_date",
+  "reason",
+  "posting_date",
+  "currency",
+  "previous_gross",
+  "revised_gross",
+  "previous_deductions",
+  "revised_deductions",
+  "net_salary",
+  "paid",
+  "release_amount",
+  "recovery",
+  "component",
+  "expense_account",
+  "cost_center",
+  "payment_account",
+  "adjustment",
+  "bank_draft",
+  "previous_draft",
+  "added",
+  "details"
+ ],
+ "fields": [
+  {
+   "fieldname": "payroll_run",
+   "label": "Payroll Run",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Multi Company Payroll Run",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee",
+   "label": "Employee",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Employee",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Company",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "payroll_employee",
+   "label": "Payroll Employee",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Employee"
+  },
+  {
+   "fieldname": "payroll_entry",
+   "label": "Payroll Entry",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Payroll Entry",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "salary_slip",
+   "label": "Salary Slip",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Salary Slip",
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "instruction",
+   "label": "Instruction",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "due_date",
+   "label": "Due Date",
+   "fieldtype": "Date",
+   "read_only": 1,
+   "search_index": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reason",
+   "label": "Reason",
+   "fieldtype": "Small Text",
+   "read_only": 1
+  },
+  {
+   "fieldname": "posting_date",
+   "label": "Posting Date",
+   "fieldtype": "Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "previous_gross",
+   "label": "Previous Gross",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "revised_gross",
+   "label": "Revised Gross",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "previous_deductions",
+   "label": "Previous Deductions",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "revised_deductions",
+   "label": "Revised Deductions",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "net_salary",
+   "label": "Net Salary",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "paid",
+   "label": "Paid",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "release_amount",
+   "label": "Release Amount",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2"
+  },
+  {
+   "fieldname": "recovery",
+   "label": "Recovery",
+   "fieldtype": "Currency",
+   "read_only": 1,
+   "options": "currency",
+   "precision": "2",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "component",
+   "label": "Component",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expense_account",
+   "label": "Expense Account",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Account"
+  },
+  {
+   "fieldname": "cost_center",
+   "label": "Cost Center",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "payment_account",
+   "label": "Payment Account",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Account"
+  },
+  {
+   "fieldname": "adjustment",
+   "label": "Adjustment",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Journal Entry"
+  },
+  {
+   "fieldname": "bank_draft",
+   "label": "Bank Draft",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_draft",
+   "label": "Previous Draft",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "added",
+   "label": "Added",
+   "fieldtype": "Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "details",
+   "label": "Details",
+   "fieldtype": "Long Text",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

@@ -194,6 +194,7 @@ doc_events = {
 		"before_naming": "accounting_custom.naming.company_series.set_multi_donation_series",
 	},
 	"Journal Entry": {
+		"before_submit": "accounting_custom.accounting.payroll_revision.check_bank_submission",
 		"before_naming": "accounting_custom.naming.company_series.set_journal_entry_series",
 		"before_validate": "accounting_custom.accounting.standard_exchange_rate.apply_journal_entry_exchange_rates",
 		"validate": "accounting_custom.accounting.branch.validate_journal_entry_branch",
@@ -353,3 +354,5 @@ fixtures = [
 		],
 	},
 ]
+
+scheduler_events = {"daily": ["accounting_custom.accounting.payroll_revision.release_due"]}

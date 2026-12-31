@@ -14,6 +14,14 @@ class CustomPayrollEntry(PayrollEntry):
 	@frappe.whitelist()
 	def create_salary_slips(self):
 		"""Create large managed payrolls in the owning long worker."""
+		if self.flags.revision_employee:
+			# HRMS bulk helpers commit independently. Keep the supplemental slip atomic.
+			values = {k: self.get(k) for k in ("company", "currency", "exchange_rate", "posting_date",
+				"payroll_frequency", "start_date", "end_date", "salary_slip_based_on_timesheet")}
+			frappe.get_doc(dict(values, doctype="Salary Slip", payroll_entry=self.name,
+				employee=self.flags.revision_employee)).insert()
+			self.db_set("salary_slips_created", 1)
+			return
 		if not getattr(frappe.flags, "accounting_custom_sync_payroll", False):
 			return super().create_salary_slips()
 
@@ -87,7 +95,8 @@ class CustomPayrollEntry(PayrollEntry):
 			amount = flt(row.amount) - paid.get((row.employee, row.cost_center), 0)
 			if amount > 0.01:
 				result.append(frappe._dict({"employee": row.employee, "cost_center": row.cost_center, "amount": round(flt(amount), int(precision))}))
-		return result
+		from accounting_custom.accounting.payroll_revision import revised_outstanding
+		return revised_outstanding(self, result)
 
 	@frappe.whitelist()
 	def get_bank_payment_allocation_defaults(self):

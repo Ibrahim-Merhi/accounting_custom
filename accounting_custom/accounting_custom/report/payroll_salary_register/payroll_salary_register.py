@@ -70,7 +70,7 @@ def execute(filters=None):
 		return _static_register(run, category)
 
 	employee_profiles = _get_employee_profiles(run)
-	employees = list(run.employees)
+	employees = [r for r in run.employees if r.status != "Remove"]
 	if category:
 		employees = [
 			row for row in employees
@@ -91,6 +91,13 @@ def execute(filters=None):
 	columns = _columns(cost_centers, labels, category)
 	manual = _manual_deduction_totals(run)
 	deduction_notes = _deduction_notes(run)
+	for change in frappe.get_all("Payroll Run Revision", filters={"payroll_run":run.name, "docstatus":1},
+		fields=["employee","company","previous_deductions","revised_deductions","instruction","reason"], order_by="creation asc"):
+		key = (change.employee, change.company)
+		delta = change.revised_deductions - change.previous_deductions
+		manual[key] = manual.get(key, 0) + delta
+		if delta:
+			deduction_notes.setdefault(key, []).append(f"{change.reason} ({delta:+.2f})")
 	data = _build_employee_register_rows(
 		employees, allocations, cost_centers, employee_profiles, manual, deduction_notes, category
 	)
@@ -145,7 +152,7 @@ def _build_employee_register_rows(
 			"family_allowance": _blank_zero(sum(flt(row.amount) for row in rows if row.component == "Family Allowance")),
 			"deduction": _blank_zero(manual_deduction),
 			"advance": _blank_zero(advance),
-			"net_salary": _blank_zero(sum(flt(employee.pay_this_run) for employee in company_rows)),
+			"net_salary": _blank_zero(sum(flt(employee.net_salary if employee.status in ("Pay Now", "Recovery") else employee.pay_this_run) for employee in company_rows)),
 			"notes": " | ".join(notes),
 		}
 		for cost_center in cost_centers:

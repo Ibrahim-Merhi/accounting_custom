@@ -30,12 +30,33 @@ def sync_consolidated_payslip(master_employee, start_date, end_date):
 	doc.start_date = start_date
 	doc.end_date = end_date
 	doc.currency = slips[0].currency
+	# Apply only the latest totals per slip, while accumulating component deltas.
+	changes = frappe.get_all("Payroll Run Revision",
+		filters={"salary_slip": ["in", [s.name for s in slips]], "docstatus": 1},
+		fields=["salary_slip", "component", "details", "instruction", "previous_gross", "revised_gross", "revised_deductions",
+			"previous_deductions", "net_salary", "reason"], order_by="creation asc")
+	by_name = {s.name: s for s in slips}
+	for change in changes:
+		by_name[change.salary_slip].update(gross_pay=change.revised_gross,
+			total_deduction=change.revised_deductions, net_pay=change.net_salary)
 	doc.gross_pay = sum(flt(row.gross_pay) for row in slips)
 	doc.total_deduction = sum(flt(row.total_deduction) for row in slips)
 	doc.net_pay = sum(flt(row.net_pay) for row in slips)
 	for fieldname, amount in _component_totals([row.name for row in slips]).items():
 		doc.set(fieldname, amount)
 	doc.deduction_reasons = _deduction_reasons([row.name for row in slips], doc.currency)
+	for change in changes:
+		deltas = [(change.component, change.revised_gross - change.previous_gross)]
+		if change.instruction == "Remove":
+			deltas = [(a["component"], -flt(a["amount"])) for a in frappe.parse_json(change.details)["allocations"]]
+		for component, delta in deltas:
+			field = {"Basic Salary": "basic_salary", "Transportation": "transportation",
+				"Family Allowance": "family_allowance"}.get(component, "other_earnings")
+			doc.set(field, flt(doc.get(field)) + delta)
+		difference = change.revised_deductions - change.previous_deductions
+		doc.other_deduction = flt(doc.other_deduction) + difference
+		if difference:
+			doc.deduction_reasons = (doc.deduction_reasons or "") + f"\n{frappe.utils.escape_html(change.reason)} ({difference:+.2f})"
 	doc.company_count = len(slips)
 	doc.status = "Submitted" if all(row.docstatus == 1 for row in slips) else "Partial"
 	doc.set("companies", [])

@@ -1,0 +1,20 @@
+# Payroll revisions
+
+Use **Actions → Revise Payroll** on a completed, submitted Multi Company Payroll Run. An Accounts Manager or System Manager must also have access to the run and relevant company documents. Apply one employee and company at a time. For a split salary repeat for the other affected companies.
+
+Select the employee or check **Add missing employee**. A missing employee must already have a payroll identity, an effective salary profile and an applicable salary structure. The company must be in the run. The preview uses the period profile and scheduled advances. If actual HRMS calculations differ, the transaction stops.
+
+Enter the revised **totals**, including existing deductions. Choose the salary allocation to receive the difference. Changes apply to this payroll period only. A change spanning several expense allocations needs a revision for each allocation. The workflow handles manual payroll deductions against the salary expense. It does not change the advance schedule or statutory deductions. Removal requires reconciled earnings and no deductions.
+
+* **Pay Now** releases the positive difference after all submitted payroll bank payments, including earlier releases. Review and submit the draft only when employees are paid.
+* **Freeze** withholds any outstanding salary. Use Pay Now to release it.
+* **Defer** withholds payment until the specified date. The daily scheduler creates the draft if this is still the latest instruction. Monitor failed background jobs. It does not transfer funds.
+* **Remove** reverses the earnings and excludes the employee from the register for that company. Any excess payment remains recorded for recovery. No automatic future deduction is made.
+
+Preview the figures and apply. The system checks for stale previews, posts the accrual difference on the selected posting date and updates the linked company draft. If a draft becomes empty it is deleted. Multiple drafts, ambiguous bank splits, unsupported currencies and mismatched balances stop the revision.
+
+**Actions → Revision History** includes the reason, actor, previous and revised totals, recovery amount and related vouchers. Use the most recent revision per salary slip for outstanding recovery review. Submitted salary slips remain the original HRMS records. Use the updated consolidated payslip and payroll register for revised figures. Correct errors with a further revision.
+
+## Deployment checks
+
+Back up the site. Run migrations, build assets, clear cache and restart workers. Verify the daily scheduler is enabled. In a staging copy, test a paid employee, a shared draft and an employee on hold. Check each revised payable against the submitted accruals less submitted bank payments. Confirm the totals in the consolidated payslip and payroll register before rolling out to finance.
