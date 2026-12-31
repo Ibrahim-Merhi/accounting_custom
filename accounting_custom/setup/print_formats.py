@@ -785,10 +785,10 @@ def _batch_payslip_html(per_page):
 <style>
 {layout_css}
 </style>
-{{% for employee_group in payslip_recipients(doc)|groupby("employee") %}}
+{{% for employee, journal in payslip_cards(doc) %}}
  {{% if loop.index0 % {per_page} == 0 %}}<div class="batch-grid">{{% endif %}}
- {{% set payslip_name = frappe.db.get_value("Employee Consolidated Payslip", {{"employee": employee_group.grouper, "start_date": doc.start_date, "end_date": doc.end_date}}, "name") %}}
- {{% if payslip_name %}}{{% set slip = frappe.get_doc("Employee Consolidated Payslip", payslip_name) %}}{PAYSLIP_CARD}{{% endif %}}
+ {{% set payslip_name = frappe.db.get_value("Employee Consolidated Payslip", {{"employee": employee, "start_date": doc.start_date, "end_date": doc.end_date}}, "name") %}}
+ {{% if payslip_name %}}{{% set slip = frappe.get_doc("Employee Consolidated Payslip", payslip_name) %}}{PAYSLIP_CARD.replace("payslip_payment(slip)", "payslip_payment(slip, journal)")}{{% endif %}}
  {{% if loop.index % {per_page} == 0 or loop.last %}}</div>{{% endif %}}
 {{% endfor %}}"""
 

@@ -290,20 +290,16 @@ async function record_payroll_payment(frm, company, account, list, parts, dialog
 }
 
 async function select_payslips(frm) {
-	const employees = [...new Set(frm.doc.employees.filter(r => r.status !== "Remove").map(r => r.employee).filter(Boolean))];
-	if (!employees.length) return frappe.msgprint(__("No payslips available."));
-	const slips = await frappe.db.get_list("Employee Consolidated Payslip", {
-		filters:{employee:["in",employees], start_date:frm.doc.start_date, end_date:frm.doc.end_date},
-		fields:["name","employee","employee_name","employee_name_arabic","net_pay","currency"],
-		order_by:"employee_name asc", limit:employees.length,
+	const slips = await frappe.xcall("accounting_custom.accounting.payroll_receipt.payment_choices", {
+		payroll_run:frm.doc.name,
 	});
-	if (!slips.length) return frappe.msgprint(__("No payslips available."));
+	if (!slips.length) return frappe.msgprint(__("No submitted salary payments found."));
 	const dialog = new frappe.ui.Dialog({
-		title:__("Select Payslips to Print"), size:"large",
+		title:__("Select Payslips to Print"), size:"extra-large",
 		fields:[{fieldtype:"HTML",fieldname:"picker"}],
 		primary_action_label:__("Preview"),
 		primary_action() {
-			const ids = checks.filter(":checked").get().map(el => slips[el.value].employee);
+			const ids = checks.filter(":checked").get().map(el => [slips[el.value].employee, slips[el.value].journal]);
 			if (ids.length) show_payment_payslips(frm, [], ids);
 		},
 	});
@@ -315,10 +311,13 @@ async function select_payslips(frm) {
 		<button type="button" class="btn btn-link mp-clear">${__("Clear selection")}</button></div>
 		<div class="mp-scroll"><table class="mcpr-table"><thead><tr>
 		<th><input type="checkbox" class="all" aria-label="${__("Select visible rows")}"></th>
-		<th>${__("Employee")}</th><th>${__("Payslip")}</th><th class="mp-num">${__("Net Pay")}</th>
+		<th>${__("Employee")}</th><th>${__("Bank Entry")}</th><th>${__("Payment")}</th><th class="mp-num">${__("Amount")}</th><th class="mp-num">${__("Remaining")}</th>
 		</tr></thead><tbody>${slips.map((s,i) => `<tr><td><input id="pick-slip-${i}" type="checkbox" value="${i}"></td>
 		<td><label for="pick-slip-${i}">${esc(frappe.boot.lang === "ar" && s.employee_name_arabic || s.employee_name)}<small>${esc(s.employee)}</small></label></td>
-		<td>${esc(s.name)}</td><td class="mp-num">${esc(format_currency(s.net_pay,s.currency,2))}</td></tr>`).join("")}
+		<td>${esc(s.journal)}<small>${esc(frappe.datetime.str_to_user(s.date))}</small></td>
+		<td><span class="mp-badge mp-${Number(s.balance)>0?"orange":"green"}">${Number(s.balance)>0?__("Partial Payment"):__("Final Payment")}</span></td>
+		<td class="mp-num">${esc(format_currency(s.amount,s.currency,2))}</td>
+		<td class="mp-num">${esc(format_currency(s.balance,s.currency,2))}</td></tr>`).join("")}
 		</tbody></table></div></div>`);
 	const checks = root.find("tbody :checkbox");
 	const visible = () => checks.filter((_,el) => !el.closest("tr").hidden);
@@ -336,7 +335,7 @@ async function select_payslips(frm) {
 		const q = e.target.value.trim().toLowerCase();
 		checks.each((i,el) => {
 			const s = slips[i];
-			el.closest("tr").hidden = ![s.employee,s.employee_name,s.employee_name_arabic,s.name].join(" ").toLowerCase().includes(q);
+			el.closest("tr").hidden = ![s.employee,s.employee_name,s.employee_name_arabic,s.name,s.journal,s.date].join(" ").toLowerCase().includes(q);
 		});
 		update();
 	});
@@ -347,9 +346,9 @@ async function select_payslips(frm) {
 	update();
 }
 
-function show_payment_payslips(frm, journals, employees = []) {
+function show_payment_payslips(frm, journals, selection = []) {
 	const preview = new frappe.ui.Dialog({
-		title: employees.length ? __("Print Payslips") : __("Payment Recorded") + " · " + __("Print Payslips"),
+		title: selection.length ? __("Print Payslips") : __("Payment Recorded") + " · " + __("Print Payslips"),
 		size: "extra-large",
 		fields: [{fieldtype:"HTML", fieldname:"receipts"}],
 		primary_action_label: __("Print"),
@@ -371,13 +370,13 @@ function show_payment_payslips(frm, journals, employees = []) {
 		preview.get_primary_btn().prop("disabled", true);
 		const params = new URLSearchParams({doctype:frm.doctype, name:frm.doc.name,
 			format:"Payroll Payslips - " + layout.val() + " per A4", no_letterhead:"1", salary_payments:journals.join(",")});
-		if (employees.length) params.set("payslip_employees", JSON.stringify(employees));
+		if (selection.length) params.set("payslip_cards", JSON.stringify(selection));
 		frame.attr("src", "/printview?" + params);
 	}
 	frame.on("load", () => {
 		const cards = Array.from(frame[0].contentDocument?.querySelectorAll(".batch-grid .ps") || []);
 		const overflow = cards.some(card => card.classList.contains("ps-installment") && card.scrollHeight > card.clientHeight + 1);
-		const incomplete = employees.length > 0 && employees.length !== cards.length;
+		const incomplete = selection.length > 0 && selection.length !== cards.length;
 		warning.text(incomplete ? __("Some selected payslips could not be loaded.") :
 			__("Payment history exceeds the available space. Choose fewer payslips per A4.")).toggle(overflow || incomplete);
 		preview.get_primary_btn().prop("disabled", !cards.length || overflow || incomplete);

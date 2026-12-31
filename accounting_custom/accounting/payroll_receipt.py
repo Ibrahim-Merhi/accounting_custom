@@ -55,13 +55,13 @@ def _receipt(rows, net, selected):
 	return frappe._dict(current=rows[-1], previous=rows[:-1], total=total, balance=balance)
 
 
-def payslip_payment(slip):
+def _payments(slip):
 	if not slip.get("companies"):
-		return None
+		return []
 	slip.check_permission("read")
 	names = [c.salary_slip for c in slip.companies if c.salary_slip]
 	if not names:
-		return None
+		return []
 	# Order by actual posting sequence. Draft creation may predate an earlier payment.
 	rows = frappe.db.sql("""
 		select j.name, j.posting_date, sum(a.debit_in_account_currency-a.credit_in_account_currency) amount,
@@ -75,4 +75,45 @@ def payslip_payment(slip):
 				and s.employee=a.party and s.payroll_entry=p.name and s.currency=%s)
 		group by j.name, j.posting_date, j.creation having amount>0 order by posted,j.name
 	""", (names, slip.currency), as_dict=True)
-	return _receipt(rows, slip.net_pay, _selected())
+	return rows
+
+
+def payslip_payment(slip, journal=None):
+	return _receipt(_payments(slip), slip.net_pay, {journal} if journal else _selected())
+
+
+def payslip_cards(doc):
+	raw = frappe.form_dict.get("payslip_cards")
+	if raw is None:
+		return [(employee, None) for employee in sorted({r.employee for r in payslip_recipients(doc)})]
+	doc.check_permission("read")
+	allowed = {r.employee for r in doc.employees if r.status != "Remove"}
+	cards = frappe.parse_json(raw)
+	if not isinstance(cards, list) or not cards or _selected():
+		frappe.throw(_("Invalid payslip selection."))
+	for pair in cards:
+		if (not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, str) for v in pair)
+				or pair[0] not in allowed or not pair[1]):
+			frappe.throw(_("Invalid payslip selection."))
+	return cards
+
+
+@frappe.whitelist()
+def payment_choices(payroll_run: str):
+	doc = frappe.get_doc("Multi Company Payroll Run", payroll_run)
+	doc.check_permission("read")
+	employees = {r.employee for r in doc.employees if r.status != "Remove"}
+	if not employees:
+		return []
+	slips = frappe.get_list("Employee Consolidated Payslip", filters={
+		"employee": ["in", list(employees)], "start_date": doc.start_date, "end_date": doc.end_date,
+	}, fields=["name", "employee", "employee_name", "employee_name_arabic", "net_pay", "currency"],
+		order_by="employee_name asc", limit_page_length=0)
+	options = []
+	for slip in slips:
+		balance = Decimal(str(slip.net_pay))
+		for payment in _payments(frappe.get_doc("Employee Consolidated Payslip", slip.name)):
+			balance -= Decimal(str(payment.amount))
+			options.append(dict(**slip, journal=payment.name, date=payment.posting_date,
+				amount=payment.amount, balance=max(balance, 0)))
+	return options
