@@ -141,7 +141,23 @@ def _context(run, employee, company):
 
 @frappe.whitelist()
 def load_employee(payroll_run, employee, company):
-	return _context(_run(payroll_run), employee, company)
+	run = _run(payroll_run)
+	data = _context(run, employee, company)
+	data.sources = _revision_sources(run).get(data.payroll_employee)
+	return data
+
+
+def _revision_sources(run):
+	sources = defaultdict(list)
+	for r in [*run.manual_deductions, *run.salary_freezes]:
+		if r.source_account and r.amount:
+			sources[r.payroll_employee].append((r.source_account, r.source_cost_center, r.source_component))
+	for r in frappe.get_all(REV, filters={"payroll_run": run.name, "docstatus": 1},
+			fields=["payroll_employee", "expense_account", "cost_center", "component",
+				"instruction", "previous_deductions", "revised_deductions"]):
+		if r.instruction == "Freeze Amount" or r.revised_deductions != r.previous_deductions:
+			sources[r.payroll_employee].append((r.expense_account, r.cost_center, r.component))
+	return dict(sources)
 
 
 def _drafts(entry):
@@ -440,13 +456,13 @@ def batch_defaults(payroll_run):
 	run = _run(payroll_run)
 	names = [r.salary_slip for r in run.employees if r.salary_slip]
 	if not names:
-		return {}
+		return dict(sources=_revision_sources(run))
 	totals = {r.name: [r.gross_pay, r.total_deduction] for r in frappe.get_all("Salary Slip",
 		filters={"name": ["in", names], "docstatus": 1}, fields=["name", "gross_pay", "total_deduction"])}
 	for r in frappe.get_all(REV, filters={"salary_slip": ["in", names], "docstatus": 1},
 			fields=["salary_slip", "revised_gross", "revised_deductions"], order_by="creation asc"):
 		totals[r.salary_slip] = [r.revised_gross, r.revised_deductions]
-	return dict(version=str(run.modified), totals=totals)
+	return dict(version=str(run.modified), totals=totals, sources=_revision_sources(run))
 
 
 def _batch_plans(run, changes):

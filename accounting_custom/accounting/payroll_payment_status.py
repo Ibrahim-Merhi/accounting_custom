@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import flt
 
 
-def summarize(employees, salaries, payments, holds, drafts=None):
+def summarize(employees, salaries, payments, holds, drafts=None, reserved=None):
 	result = defaultdict(lambda: dict(unpaid=0, frozen=0, deferred=0, recovery=0,
 		missing=0, paid=0, outstanding=0, draft=False, details=[]))
 	seen = set()
@@ -37,9 +37,10 @@ def summarize(employees, salaries, payments, holds, drafts=None):
 			elif instruction == "Defer" or (not instruction and row.status == "Deferred"):
 				stats["deferred"] += 1
 				state = "Deferred"
+			held = balance if instruction == "Freeze" else (reserved or {}).get(key, 0)
 			stats["details"].append(dict(employee=row.employee, employee_name=row.employee_name,
 				payroll_employee=row.payroll_employee, payroll_entry=row.source_payroll_entry,
-				net=net, paid=paid, balance=balance, state=state, draft=bool(draft),
+				net=net, paid=paid, balance=balance, payable=max(0, flt(balance-held, 2)), state=state, draft=bool(draft),
 				drafts=(drafts or {}).get(key, [])))
 	return dict(result)
 
@@ -72,8 +73,10 @@ def company_status(payroll_run: str):
 		key = (r.payroll_entry, r.payroll_employee)
 		if key in salaries:
 			salaries[key] = (r.net_salary, r.instruction)
-	holds = {(h.payroll_entry, h.payroll_employee) for h in frappe.get_all("Multi Company Payroll Freeze",
-		filters={**filters, "released_at": ["is", "not set"]}, fields=["payroll_entry", "payroll_employee"])}
+	reserved = defaultdict(float)
+	for h in frappe.get_all("Multi Company Payroll Freeze",
+		filters={**filters, "released_at": ["is", "not set"]}, fields=["payroll_entry", "payroll_employee", "amount"]):
+		reserved[h.payroll_entry, h.payroll_employee] += h.amount
 	payments = frappe.db.sql("""
 		select a.reference_name, a.party,
 			sum(case when j.docstatus=1 then a.debit_in_account_currency - a.credit_in_account_currency else 0 end),
@@ -98,5 +101,8 @@ def company_status(payroll_run: str):
 			links = drafts[key]
 			if name in visible:
 				links.append(name)
-	return summarize(run.employees, salaries,
-		{key: (flt(paid[key], 2), key in drafts) for key in paid.keys() | drafts.keys()}, holds, drafts)
+	result = summarize(run.employees, salaries,
+		{key: (flt(paid[key], 2), key in drafts) for key in paid.keys() | drafts.keys()}, set(reserved), drafts, reserved)
+	for company, stats in result.items():
+		stats["payment_account"] = frappe.db.get_value("Company", company, "custom_default_payroll_payment_account")
+	return result

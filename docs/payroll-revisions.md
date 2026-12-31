@@ -28,3 +28,11 @@ For new salaries, add rows under Salary Freezes before submitting. Pick the empl
 On a submitted run use Revise Payroll and select Freeze Amount. Choose the allocation, leave the salary and deductions unchanged, and check the preview. This prepares the remaining payable for payment. Use Freeze for the full unpaid balance. Release existing component holds before making a separate salary revision for that employee.
 
 Use Actions → Fetch Frozen Salaries on the original completed payroll. Select one or more holds and choose Release Selected. Each selected row releases its full amount into a bank draft. Review and submit only when the employee is actually paid. The release date, user and draft reference are retained. The consolidated payslip shows the reason, hold status and actual submitted payments.
+
+## Recording payroll payments
+
+Open **Remaining Unpaid Amount** in the company summary. Check the displayed company payroll payment account and the amount under **Payable Now**. Use **Pay Now** for one employee or select employees and click **Pay Selected**. These actions immediately submit Bank Entries dated today, one per source Payroll Entry. They record disbursements already made and do not initiate transfers. The payroll run ID serves as the reference when the draft has none.
+
+Selected deferred salaries are released immediately. Frozen amounts stay excluded until released. A shared draft retains the unselected employees. A funding mismatch or stale balance stops the request. Payment requires payroll revision access and Journal Entry permissions.
+
+Both revision forms narrow the allocation choices to the employee’s recorded deduction and component hold sources. Employees without those sources retain their available salary allocations.

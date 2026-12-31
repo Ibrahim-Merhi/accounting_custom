@@ -243,39 +243,81 @@ async function show_unpaid_employees(frm, company, currency) {
 	}
 	const canRevise = frm.doc.status === "Completed" &&
 		["Accounts Manager", "System Manager"].some(role => frappe.user_roles.includes(role));
+	const account = status[company].payment_account;
+	const canPay = canRevise && account && frappe.model.can_submit("Journal Entry");
 	const dialog = new frappe.ui.Dialog({
 		title: __("Remaining Unpaid Amount") + " · " + esc(company),
 		size: "extra-large", fields: [{fieldtype:"HTML", fieldname:"balances"}],
+		...(canPay ? {primary_action_label: __("Pay Selected"), primary_action: () => pay(selected())} : {}),
 	});
 	const wrapper = dialog.fields_dict.balances.$wrapper;
 	const link = (type, name) => frappe.utils.get_form_link(type, name, true);
 	const body = rows.map((row, index) => {
 		const actions = row.drafts.map(name => link("Journal Entry", name));
-		const frozen = row.state === "Frozen";
-		if (canRevise && (frozen || !row.draft)) {
-			actions.push(`<button type="button" class="btn btn-xs btn-primary" data-pay="${index}">${frozen ? __("Release") : __("Pay Now")}</button>`);
+		const eligible = canPay && row.payable > 0;
+		if (canRevise && row.state === "Frozen") {
+			actions.push(`<button type="button" class="btn btn-xs btn-default" data-release="${index}">${__("Release")}</button>`);
 		}
-		return `<tr><td>${esc(row.employee_name)}<br><small>${esc(row.employee)}</small></td>
+		if (eligible) actions.push(`<button type="button" class="btn btn-xs btn-primary" data-pay="${index}">${__("Pay Now")}</button>`);
+		return `<tr><td>${eligible ? `<input type="checkbox" data-person="${index}" aria-label="${esc(row.employee)}">` : ""}</td>
+			<td>${esc(row.employee_name)}<br><small>${esc(row.employee)}</small></td>
 			<td>${link("Payroll Entry", row.payroll_entry)}</td>
 			<td class="text-right">${money(row.net)}</td><td class="text-right">${money(row.paid)}</td>
 			<td class="text-right"><strong>${money(row.balance)}</strong></td>
+			<td class="text-right">${money(row.payable)}</td>
 			<td>${esc(__(row.state))}${row.draft ? "<br>" + __("Bank Entry Draft") : ""}</td>
 			<td>${actions.join("<br>")}</td></tr>`;
 	}).join("");
-	wrapper.html(`<p>${__("Open a Bank Entry draft to review all included employees before submitting payment.")}</p>
-		<div style="overflow:auto;max-height:58vh"><table class="table table-bordered">
-		<thead class="bg-light" style="position:sticky;top:0"><tr>${["Employee","Payroll Entry","Net Salary","Already Paid","Remaining Unpaid Amount","Status","Payment"]
+	wrapper.html(`${canPay ? `<p><b>${__("Payment Account")}</b> · ${esc(account)} · ${esc(frappe.datetime.get_today())}</p>
+		<p class="text-muted">${__("Pay Now and Pay Selected submit Bank Entries for payments already made. No funds are transferred. Deferred amounts selected here are released now.")}</p>` : ""}
+		<div style="overflow:auto;max-height:50vh"><table class="table table-bordered">
+		<thead class="bg-light" style="position:sticky;top:0"><tr><th>${canPay ? `<input type="checkbox" class="select-all" aria-label="${__("Select All")}">` : ""}</th>
+		${["Employee","Payroll Entry","Net Salary","Already Paid","Remaining Unpaid Amount","Payable Now","Status","Payment"]
 			.map(label => `<th>${esc(__(label))}</th>`).join("")}</tr></thead>
-		<tbody>${body}</tbody><tfoot><tr><th colspan="4">${__("Total")}</th>
-		<th class="text-right">${money(status[company].outstanding)}</th><td colspan="2"></td></tr></tfoot></table></div>`);
+		<tbody>${body}</tbody><tfoot><tr><th colspan="5">${__("Total")}</th>
+		<th class="text-right">${money(status[company].outstanding)}</th><td colspan="3"></td></tr></tfoot></table></div>
+		<strong class="selection"></strong>`);
+	const boxes = wrapper.find("[data-person]");
+	const selected = () => boxes.filter(":checked").get().map(el => rows[Number(el.dataset.person)]);
+	let busy = false;
+	function update() {
+		if (!canPay) return;
+		const list = selected();
+		wrapper.find(".select-all").prop("checked", !!list.length && list.length === boxes.length)
+			.prop("indeterminate", list.length > 0 && list.length < boxes.length);
+		wrapper.find(".selection").text(__("Selected") + " · " + list.length + " · " + format_currency(list.reduce((v,r) => v + r.payable, 0), currency, 2));
+		dialog.get_primary_btn().prop("disabled", busy || !list.length);
+	}
+	async function pay(list) {
+		if (!list.length || busy) return;
+		busy = true;
+		update();
+		wrapper.find("input,button").prop("disabled", true);
+		try {
+			const journals = await frappe.xcall("accounting_custom.accounting.payroll_settlement.pay_selected", {
+				payroll_run: frm.doc.name, company, account,
+				selected: list.map(r => ({payroll_employee:r.payroll_employee, payroll_entry:r.payroll_entry, amount:r.payable, state:r.state})),
+			});
+			dialog.hide();
+			await frm.reload_doc();
+			frappe.msgprint({title:__("Payment Recorded"), indicator:"green",
+				message:journals.map(name => link("Journal Entry", name)).join("<br>")});
+		} finally {
+			busy = false;
+			wrapper.find("input,button").prop("disabled", false);
+			update();
+		}
+	}
+	wrapper.on("change", ".select-all", e => { boxes.prop("checked", e.target.checked); update(); });
+	boxes.on("change", update);
 	wrapper.on("click", "a", () => dialog.hide());
-	wrapper.on("click", "[data-pay]", event => {
-		const row = rows[Number(event.currentTarget.dataset.pay)];
+	wrapper.on("click", "[data-pay]", e => pay([rows[Number(e.currentTarget.dataset.pay)]]));
+	wrapper.on("click", "[data-release]", e => {
 		dialog.hide();
-		if (row.state === "Frozen") return fetch_frozen_salaries(frm, row.payroll_employee);
-		return open_single_payroll_revision(frm, {company, employee:row.employee});
+		return fetch_frozen_salaries(frm, rows[Number(e.currentTarget.dataset.release)].payroll_employee);
 	});
 	dialog.show();
+	update();
 }
 
 async function show_company_payroll_entries(frm) {
@@ -362,6 +404,13 @@ function print_payslips(frm, format) {
 	window.open(url, "_blank");
 }
 
+function revision_allocations(allocations, sources) {
+	const indexed = allocations.map((a, index) => ({...a, index}));
+	if (!sources?.length) return indexed;
+	return indexed.filter(a => sources.some(([account, center, component]) =>
+		a.account === account && a.cost_center === center && a.component === component));
+}
+
 async function open_payroll_revision(frm) {
 	const esc = value => frappe.utils.escape_html(String(value ?? ""));
 	const api = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
@@ -380,7 +429,8 @@ async function open_payroll_revision(frm) {
 			${type === "number" ? 'min="0" step="0.01" style="width:108px"' : 'style="min-width:150px"'} value="${esc(value)}">`;
 	const instruction = `<select aria-label="${esc(__("Payment Instruction"))}" class="form-control" style="min-width:135px" data-key="instruction">${options}</select>`;
 	const rows = people.map((r, i) => {
-		const allocations = (frm.doc.allocation_summary || []).filter(a => a.company === r.company && a.payroll_employee === r.payroll_employee);
+		const allocations = revision_allocations((frm.doc.allocation_summary || []).filter(
+			a => a.company === r.company && a.payroll_employee === r.payroll_employee), defaults.sources?.[r.payroll_employee]);
 		return `<tr data-index="${i}">
 			<td><input type="checkbox" aria-label="${esc(r.employee)}"></td>
 			<td class="person"><strong>${esc(r.employee_name)}</strong><br><small>${esc(r.employee)} · ${esc(r.company)}</small></td>
@@ -390,7 +440,7 @@ async function open_payroll_revision(frm) {
 			<td>${input("reason", "Revision Reason")}</td>
 			<td>${input("due_date", "Release Date", "", "date")}${input("frozen_amount", "Frozen Amount", "", "number")}</td>
 			<td><select class="form-control" style="width:235px" data-key="allocation" aria-label="${esc(__("Allocation"))}">
-			${allocations.map((a, n) => `<option value="${n}">${esc([a.component,a.cost_center,a.account,a.amount].join(" · "))}</option>`).join("")}</select></td>
+			${allocations.map(a => `<option value="${a.index}">${esc([a.component,a.cost_center,a.account,a.amount].join(" · "))}</option>`).join("")}</select></td>
 		</tr>`;
 	}).join("");
 	const dialog = new frappe.ui.Dialog({
@@ -405,6 +455,7 @@ async function open_payroll_revision(frm) {
 				const r = people[tr.dataset.index];
 				const row = {version:defaults.version, employee:r.employee, company:r.company, posting_date:root.find(".posting").val()};
 				for (const el of tr.querySelectorAll("[data-key]:enabled")) row[el.dataset.key] = el.value.trim();
+				if (!row.allocation) return frappe.msgprint(__("No matching salary allocation found.") + " " + esc(r.employee));
 				if (!row.instruction || !row.reason || !row.gross || !row.deductions || !row.posting_date) {
 					return frappe.msgprint(__("Enter the posting date, instruction, gross, deductions and reason for each selected employee.") + " " + esc(r.employee));
 				}
@@ -513,7 +564,7 @@ async function open_payroll_revision(frm) {
 	dialog.show();
 }
 
-async function open_single_payroll_revision(frm, payment) {
+function open_single_payroll_revision(frm) {
 	const escape = value => frappe.utils.escape_html(String(value ?? ""));
 	const call = (method, args) => frappe.xcall("accounting_custom.accounting.payroll_revision." + method,
 		{payroll_run: frm.doc.name, ...args});
@@ -547,18 +598,14 @@ async function open_single_payroll_revision(frm, payment) {
 		choose.set_df_property("person", "options", ["", ...rows.map(r =>
 			({value: r.employee, label: r.employee_name + " · " + r.employee}))]);
 	}
-	if (payment) {
-		const data = await call("load_employee", payment);
-		if (data.added) return frappe.msgprint(__("Check whether the employee is already in this payroll."));
-		return edit(data);
-	}
 	choose.show();
 	refresh_people();
 
 	function edit(data) {
 		const amount = value => escape(format_currency(value, data.currency, 2));
-		const labels = data.allocations.map((a, index) =>
-			({value: String(index), label: [a.component, a.cost_center, a.account, a.amount].join(" · ")}));
+		const labels = revision_allocations(data.allocations, data.sources).map(a =>
+			({value: String(a.index), label: [a.component, a.cost_center, a.account, a.amount].join(" · ")}));
+		if (!labels.length) return frappe.msgprint(__("No matching salary allocation found."));
 		const dialog = new frappe.ui.Dialog({
 			title: data.added ? __("Add Employee") : __("Revise Payroll"),
 			size: "large",
@@ -569,11 +616,11 @@ async function open_single_payroll_revision(frm, payment) {
 					${__("Protected deductions")} <b>${amount(data.protected)}</b></div>`},
 				{fieldname: "gross", fieldtype: "Currency", precision: 2, label: __("Revised Gross"), default: data.previous_gross},
 				{fieldname: "deductions", fieldtype: "Currency", precision: 2, label: __("Revised Deductions"), default: data.previous_deductions},
-				{fieldname: "allocation", fieldtype: "Select", label: __("Apply salary and deduction differences to"), options: labels, default: "0"},
+				{fieldname: "allocation", fieldtype: "Select", label: __("Apply salary and deduction differences to"), options: labels, default: labels[0]?.value},
 				{fieldname: "posting_date", fieldtype: "Date", label: __("Adjustment Posting Date"), reqd: 1, default: data.drafts?.[0]?.posting_date || frappe.datetime.get_today()},
 				{fieldtype: "Column Break"},
 				{fieldname: "instruction", fieldtype: "Select", label: __("Payment Instruction"), reqd: 1,
-					default: payment ? "Pay Now" : "", options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Freeze Amount", "Remove"])]},
+					options: ["", "Pay Now", "Freeze", "Defer", ...(data.added ? [] : ["Freeze Amount", "Remove"])]},
 				{fieldname: "frozen_amount", fieldtype: "Currency", precision: 2, label: __("Frozen Amount"),
 					description: __("Reserve this amount from the selected allocation and prepare the remaining balance for payment."),
 					depends_on: "eval:doc.instruction=='Freeze Amount'"},
