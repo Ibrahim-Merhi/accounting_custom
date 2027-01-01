@@ -6,6 +6,8 @@ from accounting_custom.accounting_custom.report.liquidity_position_report.liquid
 	_apply_print_sections,
 	_build_rows,
 	_calculate_metrics,
+	_complete,
+	_get_entries,
 )
 
 
@@ -98,6 +100,46 @@ class TestLiquidityPositionReport(unittest.TestCase):
 		)
 		self.assertEqual([row["indent"] for row in rows], [0, 1, 1, 0, 1, 0])
 		self.assertTrue(rows[3]["print_section"])
+
+	def test_information_columns(self):
+		entries = [
+			self.entry("Non-cash", "2026-11-30", debit=70),
+			self.entry("Non-cash", "2026-12-01", debit=50, credit=10),
+			self.entry("Fixed Asset", "2025-01-01", debit=1000),
+			self.entry("Accumulated Depreciation", "2026-12-31", credit=100),
+		]
+		row = _complete(_calculate_metrics(entries, "2026-12-01", "2026-12-31")["Project"])
+		self.assertEqual(row["non_cash"], 40)
+		self.assertEqual(row["net_fixed_assets"], 900)
+		self.assertEqual(row["available_liquidity"], 0)
+
+	def test_period_closing_filter(self):
+		import sqlite3
+		from unittest.mock import patch
+		from . import liquidity_position_report as report
+
+		db = sqlite3.connect(":memory:")
+		self.addCleanup(db.close)
+		db.executescript("""
+			create table tabAccount(name, custom_liquidity_report_classification);
+			insert into tabAccount values ('A', 'Cash Revenue');
+			create table 'tabGL Entry'(account, company, cost_center, posting_date, voucher_type, debit, credit, is_cancelled);
+			insert into 'tabGL Entry' values
+			('A','C','X','2025-12-31','Period Closing Voucher',10,0,0),
+			('A','C','X','2026-12-01','Journal Entry',0,100,0),
+			('A','C','X','2026-12-31','Period Closing Voucher',100,0,0);
+		""")
+
+		def query(sql, params, **kwargs):
+			params["companies"] = params["companies"][0]
+			sql = sql.replace("in %(companies)s", "in (%(companies)s)")
+			return db.execute(sql % {key: ":" + key for key in params}, params).fetchall()
+
+		with patch.object(report, "frappe") as mocked:
+			mocked.db.sql.side_effect = query
+			self.assertEqual(len(_get_entries(["C"], "2026-12-31")), 3)
+			rows = _get_entries(["C"], "2026-12-31", "2026-12-01")
+			self.assertEqual(sorted(r[2] for r in rows), ["2025-12-31", "2026-12-01"])
 
 	@staticmethod
 	def entry(classification, date, debit=0, credit=0):

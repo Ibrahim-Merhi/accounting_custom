@@ -38,6 +38,12 @@ frappe.query_reports["Liquidity Position Report"] = {
 			fieldtype: "Check",
 			default: 0,
 		},
+		{
+			fieldname: "exclude_closing_entries",
+			label: __("Exclude Closing Entries"),
+			fieldtype: "Check",
+			default: 0,
+		},
 	],
 	tree: true,
 	name_field: "cost_center",

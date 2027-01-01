@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, flt, getdate
+from frappe.utils import add_days, cint, flt, getdate
 from erpnext.accounts.utils import get_fiscal_year
 
 
@@ -40,7 +40,8 @@ def execute(filters=None):
 	_validate(filters)
 	companies = _companies(filters)
 	fiscal_start = min(getdate(get_fiscal_year(filters.from_date, company=company)[1]) for company in companies)
-	entries = _get_entries(companies, getdate(filters.to_date))
+	entries = _get_entries(companies, getdate(filters.to_date),
+		exclude_closing_from=getdate(filters.from_date) if cint(filters.exclude_closing_entries) else None)
 	_apply_inherited_classifications(entries, companies)
 	centers = _get_cost_centers(companies)
 	metrics = _calculate_metrics(
@@ -80,7 +81,7 @@ def get_print_data(filters=None, report_page="liquidity"):
 			"تقرير أرصدة المراكز والسيولة المتوفرة (بالدولار الأميركي)"
 			if filters.report_page == "liquidity"
 			else "حركة السيولة خلال الفترة حسب المركز (تدفقات نقدية – الطريقة المباشرة)"
-		),
+		) + (" — باستثناء قيود إقفال الفترة المحددة" if cint(filters.exclude_closing_entries) else ""),
 		"from_date": str(filters.from_date), "to_date": str(filters.to_date),
 		"companies": _companies(filters), "columns": columns, "rows": rows, "summary": summary,
 	}
@@ -168,7 +169,7 @@ def _companies(filters):
 	return companies
 
 
-def _get_entries(companies, to_date):
+def _get_entries(companies, to_date, exclude_closing_from=None):
 	# Balance-sheet classifications require the complete ledger history. Limiting
 	# this query to the fiscal year made a newly classified old balance invisible.
 	return frappe.db.sql(
@@ -180,9 +181,11 @@ def _get_entries(companies, to_date):
 		where gle.is_cancelled = 0
 			and gle.company in %(companies)s
 			and gle.posting_date <= %(to_date)s
+			and (%(exclude_closing_from)s is null or gle.posting_date < %(exclude_closing_from)s
+				or ifnull(gle.voucher_type, '') != 'Period Closing Voucher')
 			and ifnull(gle.cost_center, '') != ''
 		""",
-		{"companies": tuple(companies), "to_date": to_date},
+		{"companies": tuple(companies), "to_date": to_date, "exclude_closing_from": exclude_closing_from},
 		as_dict=True,
 	)
 

@@ -53,10 +53,12 @@ def execute(filters=None):
 	if not filters.cost_center and any(not row.cost_center for row in balances):
 		centers.append(frappe._dict(name="", label=_("No Cost Center")))
 	columns = [{"fieldname": "account", "label": _("Account"), "fieldtype": "Link", "options": "Account", "width": 340}]
-	for index, center in enumerate(centers):
+	groups = [("total", _("Total"))]
+	groups.extend((index, center.label) for index, center in enumerate(centers))
+	for index, title in groups:
 		for field, label in MEASURES:
 			columns.append({
-				"fieldname": f"cc_{index}_{field}", "label": f"{frappe.utils.escape_html(center.label)} · {_(label)}",
+				"fieldname": f"cc_{index}_{field}", "label": f"{frappe.utils.escape_html(title)} · {_(label)}",
 				"fieldtype": "Currency", "options": "currency", "width": 145,
 			})
 	rows = build_rows(filters, centers, balances)
@@ -163,6 +165,7 @@ def build_rows(filters, centers, balances):
 			"indent": depths[account.name], "currency": currency}
 		for index, amounts in by_account[account.name].items():
 			row.update(balance_cells(index, amounts, rate, filters))
+		add_row_totals(row, by_account[account.name])
 		# Group accounts include child balances, so total direct postings only.
 		for index, amounts in direct_rows[account.name].items():
 			for field, amount in balance_cells(index, amounts, rate, filters).items():
@@ -174,8 +177,15 @@ def build_rows(filters, centers, balances):
 			for index in range(len(centers)):
 				for field, _label in MEASURES:
 					amounts.setdefault(f"cc_{index}_{field}", 0)
+		add_row_totals(amounts, range(len(centers)))
 		rows.append({"account": label, "indent": 0, "is_total": 1, "currency": currency, **amounts})
 	return rows
+
+
+def add_row_totals(row, indices):
+	# Sum the displayed sides after per-center netting and currency conversion.
+	for field, _label in MEASURES:
+		row[f"cc_total_{field}"] = sum(row.get(f"cc_{index}_{field}", 0) for index in indices)
 
 
 def balance_cells(index, amounts, rate, filters):
